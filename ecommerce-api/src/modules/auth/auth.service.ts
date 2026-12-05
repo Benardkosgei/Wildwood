@@ -1,0 +1,509 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { Prisma } from '@prisma/client';
+import * as argon2 from 'argon2';
+import { createHash, randomBytes } from 'node:crypto';
+import nodemailer from 'nodemailer';
+import { PrismaService } from '../../prisma/prisma.service.js';
+import { CreateAuthDto } from './dto/create-auth.dto.js';
+import { UpdateProfileDto } from './dto/auth-actions.dto.js';
+
+const REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
+
+type UserWithProfile = {
+  id: string;
+  email: string;
+  phone: string | null;
+  status: string;
+  profile?: {
+    firstName: string | null;
+    lastName: string | null;
+  } | null;
+};
+
+@Injectable()
+export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly jwt: JwtService,
+  ) {}
+
+  async register(dto: CreateAuthDto) {
+    const email = dto.email.trim().toLowerCase();
+    const phone = dto.phone?.trim() || undefined;
+    const firstName = dto.firstName?.trim() || null;
+    const lastName = dto.lastName?.trim() || null;
+
+    const existing = await this.prisma.user.findUnique({
+      where: { email },
+      select: { id: true },
+    });
+    if (existing) throw new ConflictException('Email is already registered');
+
+    const passwordHash = await argon2.hash(dto.password);
+    try {
+      const user = await this.prisma.user.create({
+        data: {
+          email,
+          phone,
+          passwordHash,
+          profile: {
+            create: {
+              firstName,
+              lastName,
+            },
+          },
+        },
+        select: {
+          id: true,
+          email: true,
+          phone: true,
+          status: true,
+          profile: { select: { firstName: true, lastName: true } },
+        },
+      });
+      return this.issueSessionTokens(user);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('Email or phone number is already registered');
+      }
+      throw error;
+    }
+  }
+
+  async login(email: string, password: string) {
+    const normalizedEmail = email.trim().toLowerCase();
+    const user = await this.prisma.user.findUnique({
+      where: { email: normalizedEmail },
+      select: {
+        id: true,
+        email: true,
+        phone: true,
+        status: true,
+        deletedAt: true,
+        passwordHash: true,
+        profile: { select: { firstName: true, lastName: true } },
+      },
+    });
+    if (!user || !(await argon2.verify(user.passwordHash, password))) {
+      throw new UnauthorizedException('Invalid credentials');
+    }
+    if (user.deletedAt || user.status !== 'ACTIVE') {
+      throw new UnauthorizedException('Account is not active');
+    }
+
+    return this.issueSessionTokens(user);
+  }
+
+  async refresh(rawRefreshToken: string) {
+    const tokenHash = this.hashToken(rawRefreshToken.trim());
+    const stored = await this.prisma.refreshToken.findUnique({
+      where: { tokenHash },
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+            phone: true,
+            status: true,
+            deletedAt: true,
+            profile: { select: { firstName: true, lastName: true } },
+          },
+        },
+      },
+    });
+
+    if (!stored) {
+      throw new UnauthorizedException('Session expired. Please sign in again.');
+    }
+
+    if (stored.revokedAt) {
+      // Reuse of a rotated/revoked refresh token: revoke all active sessions for safety.
+      await this.prisma.refreshToken.updateMany({
+        where: { userId: stored.userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      throw new UnauthorizedException('Session expired. Please sign in again.');
+    }
+
+    if (
+      stored.expiresAt <= new Date() ||
+      stored.user.deletedAt ||
+      stored.user.status !== 'ACTIVE'
+    ) {
+      await this.prisma.refreshToken.update({
+        where: { id: stored.id },
+        data: { revokedAt: new Date() },
+      });
+      throw new UnauthorizedException('Session expired. Please sign in again.');
+    }
+
+    const nextRefreshToken = randomBytes(48).toString('hex');
+    const nextTokenHash = this.hashToken(nextRefreshToken);
+    const expiresAt = new Date(Date.now() + REFRESH_TTL_MS);
+
+    await this.prisma.$transaction([
+      this.prisma.refreshToken.update({
+        where: { id: stored.id },
+        data: { revokedAt: new Date() },
+      }),
+      this.prisma.refreshToken.create({
+        data: {
+          userId: stored.user.id,
+          tokenHash: nextTokenHash,
+          expiresAt,
+        },
+      }),
+    ]);
+
+    return {
+      user: this.formatUser(stored.user),
+      accessToken: await this.accessToken(stored.user.id, stored.user.email),
+      refreshToken: nextRefreshToken,
+    };
+  }
+
+  async logout(rawRefreshToken?: string) {
+    const token = rawRefreshToken?.trim();
+    if (token) {
+      await this.prisma.refreshToken.updateMany({
+        where: { tokenHash: this.hashToken(token), revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    }
+    return { message: 'Signed out' };
+  }
+
+  async forgotPassword(email: string) {
+    const normalizedEmail = email.trim().toLowerCase();
+    const genericResponse = {
+      message: 'If an account exists for that email address, we have sent password reset instructions.',
+    };
+
+    const user = await this.prisma.user.findUnique({
+      where: { email: normalizedEmail },
+      select: {
+        id: true,
+        email: true,
+        status: true,
+        deletedAt: true,
+        profile: { select: { firstName: true } },
+      },
+    });
+    if (!user || user.deletedAt || user.status !== 'ACTIVE') {
+      return genericResponse;
+    }
+
+    const rawToken = randomBytes(32).toString('hex');
+    const tokenHash = this.hashToken(rawToken);
+    const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MS);
+
+    await this.prisma.$transaction([
+      this.prisma.passwordResetToken.updateMany({
+        where: { userId: user.id, usedAt: null },
+        data: { usedAt: new Date() },
+      }),
+      this.prisma.passwordResetToken.create({
+        data: {
+          userId: user.id,
+          tokenHash,
+          expiresAt,
+        },
+      }),
+    ]);
+
+    const resetUrl = `${this.frontendBaseUrl()}/reset-password?token=${encodeURIComponent(rawToken)}`;
+    await this.deliverPasswordResetEmail(
+      user.email,
+      user.profile?.firstName ?? null,
+      resetUrl,
+    );
+
+    return genericResponse;
+  }
+
+  async resetPassword(rawToken: string, newPassword: string) {
+    const tokenHash = this.hashToken(rawToken.trim());
+    const record = await this.prisma.passwordResetToken.findUnique({
+      where: { tokenHash },
+      include: {
+        user: {
+          select: {
+            id: true,
+            passwordHash: true,
+            status: true,
+            deletedAt: true,
+          },
+        },
+      },
+    });
+
+    if (
+      !record ||
+      record.usedAt !== null ||
+      record.expiresAt <= new Date() ||
+      record.user.deletedAt ||
+      record.user.status !== 'ACTIVE'
+    ) {
+      throw new BadRequestException('Reset link is invalid or has expired. Please request a new one.');
+    }
+
+    if (await argon2.verify(record.user.passwordHash, newPassword)) {
+      throw new BadRequestException('New password must be different from your current password');
+    }
+
+    const passwordHash = await argon2.hash(newPassword);
+    const now = new Date();
+
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: record.user.id },
+        data: { passwordHash },
+      }),
+      this.prisma.passwordResetToken.updateMany({
+        where: { userId: record.user.id, usedAt: null },
+        data: { usedAt: now },
+      }),
+      this.prisma.refreshToken.updateMany({
+        where: { userId: record.user.id, revokedAt: null },
+        data: { revokedAt: now },
+      }),
+    ]);
+
+    return { message: 'Your password has been reset. You can now sign in.' };
+  }
+
+  async getProfile(userId: string) {
+    const user = await this.prisma.user.findFirst({
+      where: { id: userId, status: 'ACTIVE', deletedAt: null },
+      select: {
+        id: true,
+        email: true,
+        phone: true,
+        status: true,
+        createdAt: true,
+        profile: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            _count: { select: { orders: true } },
+          },
+        },
+      },
+    });
+    if (!user) throw new NotFoundException('Account not found');
+
+    return {
+      id: user.id,
+      email: user.email,
+      phone: user.phone,
+      status: user.status,
+      createdAt: user.createdAt,
+      firstName: user.profile?.firstName ?? null,
+      lastName: user.profile?.lastName ?? null,
+      ordersCount: user.profile?._count.orders ?? 0,
+    };
+  }
+
+  async updateProfile(userId: string, dto: UpdateProfileDto) {
+    const firstName = dto.firstName !== undefined ? dto.firstName.trim() || null : undefined;
+    const lastName = dto.lastName !== undefined ? dto.lastName.trim() || null : undefined;
+    const phone = dto.phone !== undefined ? dto.phone.trim() || null : undefined;
+
+    if (firstName === undefined && lastName === undefined && phone === undefined) {
+      throw new BadRequestException('Provide at least one profile field to update');
+    }
+
+    try {
+      await this.prisma.$transaction(async (transaction) => {
+        if (phone !== undefined) {
+          await transaction.user.update({
+            where: { id: userId },
+            data: { phone },
+          });
+        }
+        if (firstName !== undefined || lastName !== undefined) {
+          await transaction.customerProfile.upsert({
+            where: { userId },
+            update: {
+              ...(firstName !== undefined ? { firstName } : {}),
+              ...(lastName !== undefined ? { lastName } : {}),
+            },
+            create: {
+              userId,
+              firstName: firstName ?? null,
+              lastName: lastName ?? null,
+            },
+          });
+        }
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('That phone number is already assigned to another account');
+      }
+      throw error;
+    }
+
+    return this.getProfile(userId);
+  }
+
+  async getOrders(userId: string) {
+    return this.prisma.order.findMany({
+      where: {
+        customer: { is: { userId } },
+      },
+      select: {
+        id: true,
+        orderNumber: true,
+        status: true,
+        currency: true,
+        payableTotal: true,
+        createdAt: true,
+        _count: { select: { items: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 25,
+    });
+  }
+
+  async changePassword(userId: string, currentPassword: string, newPassword: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, passwordHash: true },
+    });
+    if (!user) throw new NotFoundException('Account not found');
+    if (!(await argon2.verify(user.passwordHash, currentPassword))) {
+      throw new UnauthorizedException('Current password is incorrect');
+    }
+    if (await argon2.verify(user.passwordHash, newPassword)) {
+      throw new BadRequestException('New password must be different from the current password');
+    }
+
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash: await argon2.hash(newPassword) },
+    });
+    await this.prisma.refreshToken.updateMany({
+      where: { userId: user.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    return { message: 'Password updated' };
+  }
+
+  private async issueSessionTokens(user: UserWithProfile) {
+    const refreshToken = randomBytes(48).toString('hex');
+    await this.prisma.refreshToken.create({
+      data: {
+        userId: user.id,
+        tokenHash: this.hashToken(refreshToken),
+        expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
+      },
+    });
+
+    return {
+      user: this.formatUser(user),
+      accessToken: await this.accessToken(user.id, user.email),
+      refreshToken,
+    };
+  }
+
+  private formatUser(user: UserWithProfile) {
+    return {
+      id: user.id,
+      email: user.email,
+      phone: user.phone,
+      status: user.status,
+      firstName: user.profile?.firstName ?? null,
+      lastName: user.profile?.lastName ?? null,
+    };
+  }
+
+  private accessToken(id: string, email: string) {
+    return this.jwt.signAsync({ sub: id, email });
+  }
+
+  private hashToken(token: string) {
+    return createHash('sha256').update(token).digest('hex');
+  }
+
+  private frontendBaseUrl() {
+    const configured = process.env.FRONTEND_URL?.trim();
+    if (configured) return configured.replace(/\/$/, '');
+    const firstOrigin = process.env.CORS_ORIGINS?.split(',')[0]?.trim();
+    return (firstOrigin || 'http://localhost:3000').replace(/\/$/, '');
+  }
+
+  private async deliverPasswordResetEmail(
+    email: string,
+    firstName: string | null,
+    resetUrl: string,
+  ) {
+    const host = process.env.SMTP_HOST?.trim();
+    const port = Number(process.env.SMTP_PORT);
+    const secureValue = process.env.SMTP_SECURE?.trim().toLowerCase();
+    const user = process.env.SMTP_USER?.trim();
+    const password = process.env.SMTP_PASSWORD;
+    const from = process.env.SMTP_FROM?.trim();
+
+    if (
+      !host ||
+      !Number.isInteger(port) ||
+      port < 1 ||
+      port > 65535 ||
+      !['true', 'false'].includes(secureValue ?? '') ||
+      !user ||
+      !password ||
+      !from
+    ) {
+      if (process.env.NODE_ENV === 'production') {
+        this.logger.error('Password reset email requested, but SMTP configuration is incomplete.');
+      } else {
+        this.logger.warn(`SMTP not configured. Password reset link for ${email}: ${resetUrl}`);
+      }
+      return;
+    }
+
+    const transport = nodemailer.createTransport({
+      host,
+      port,
+      secure: secureValue === 'true',
+      auth: { user, pass: password },
+    });
+
+    const greeting = firstName ? `Hi ${firstName},` : 'Hello,';
+    try {
+      await transport.sendMail({
+        from,
+        to: email,
+        subject: 'Reset your Wildwood password',
+        text: [
+          greeting,
+          '',
+          'We received a request to reset the password for your Wildwood account.',
+          'Open the link below within 30 minutes to choose a new password:',
+          resetUrl,
+          '',
+          'If you did not request a password reset, you can safely ignore this email.',
+        ].join('\n'),
+      });
+    } catch (error) {
+      this.logger.error(
+        `Could not deliver password reset email to ${email}.`,
+        error instanceof Error ? error.stack : undefined,
+      );
+    } finally {
+      transport.close();
+    }
+  }
+}

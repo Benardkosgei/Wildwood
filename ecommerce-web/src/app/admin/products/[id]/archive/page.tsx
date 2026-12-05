@@ -1,0 +1,78 @@
+"use client";
+
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { useEffect, useState, type FormEvent } from "react";
+import { API_V1 } from "@/lib/api";
+import { adminHeaders } from "@/lib/admin-api";
+
+export default function ArchiveProductPage() {
+  const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const [name, setName] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${API_V1}/products/${id}`)
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Could not load product.");
+        return response.json() as Promise<{ name: string } | null>;
+      })
+      .then((product) => {
+        if (!product) throw new Error("Product not found.");
+        if (active) setName(product.name);
+      })
+      .catch((error: unknown) => {
+        if (active) setNotice(error instanceof Error ? error.message : "Could not load product.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id]);
+
+  async function archive(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setNotice("");
+    try {
+      const response = await fetch(`${API_V1}/products/${id}`, { method: "DELETE", headers: adminHeaders(false) });
+      if (!response.ok) throw new Error("Could not archive product.");
+      router.push("/admin/products");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not archive product.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-[760px] px-5 py-8 lg:px-8">
+      <p className="text-sm font-bold text-[#718071]">Catalogue / Products</p>
+      <h1 className="mt-1 text-3xl font-bold">Archive product</h1>
+      <form onSubmit={archive} className="mt-6 rounded-2xl border border-[#dfe4dc] bg-white p-6">
+        {loading ? (
+          <p className="text-sm text-[#718071]">Loading product…</p>
+        ) : (
+          <>
+            <p className="text-sm leading-6 text-[#536154]">
+              Archive <span className="font-bold text-[#172117]">{name || "this product"}</span>? It will no longer be available in the active catalogue.
+            </p>
+            {notice && <p role="alert" className="mt-5 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{notice}</p>}
+            <div className="mt-6 flex justify-end gap-2">
+              <Link href={`/admin/products/${id}`} className="rounded-xl border border-[#dfe4dc] px-4 py-2.5 text-sm font-bold">Cancel</Link>
+              <button type="submit" disabled={busy || !name} className="rounded-xl bg-[#9a4b43] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60">
+                {busy ? "Archiving…" : "Archive product"}
+              </button>
+            </div>
+          </>
+        )}
+      </form>
+    </div>
+  );
+}

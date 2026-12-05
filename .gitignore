@@ -1,0 +1,19 @@
+# Local secrets and environment files
+.env*
+!.env.example
+
+# Dependencies and generated output
+**/node_modules/
+**/.next/
+**/dist/
+**/coverage/
+**/out/
+**/build/
+**/*.tsbuildinfo
+**/next-env.d.ts
+
+# Local uploads and editor/OS files
+ecommerce-api/uploads/
+.DS_Store
+Thumbs.db
+*.pem
