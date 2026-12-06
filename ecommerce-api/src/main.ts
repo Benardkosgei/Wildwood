@@ -26,7 +26,7 @@ async function bootstrap() {
     }),
   );
   app.enableCors({
-    origin: process.env.CORS_ORIGINS?.split(',') ?? ['http://localhost:3000'],
+    origin: process.env.CORS_ORIGINS?.split(',') ?? ['http://localhost:3000', 'https://wildwood-web-fvd0.onrender.com'],
     credentials: true,
   });
   app.setGlobalPrefix('api');
