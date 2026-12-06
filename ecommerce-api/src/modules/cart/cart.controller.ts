@@ -19,8 +19,8 @@ export class CartController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.cartService.findOne(id);
+  findOne(@Param('id') id: string, @Query('guestKey') guestKey: string) {
+    return this.cartService.findOne(id, guestKey);
   }
 
   @Patch(':id')

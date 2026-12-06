@@ -4,8 +4,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Boxes,
+  BadgePercent,
   ChevronLeft,
   LayoutDashboard,
+  LifeBuoy,
   Menu,
   Package,
   ReceiptText,
@@ -16,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { PasswordInput } from "@/components/auth/password-input";
 import { API_URL, API_V1 } from "@/lib/api";
 
 const navigation = [
@@ -23,8 +26,10 @@ const navigation = [
   { label: "Products", href: "/admin/products", icon: Package },
   { label: "Categories", href: "/admin/categories", icon: Tags },
   { label: "Orders", href: "/admin/orders", icon: ShoppingCart },
+  { label: "Support", href: "/admin/support", icon: LifeBuoy },
   { label: "Customers", href: "/admin/customers", icon: Users },
   { label: "Inventory", href: "/admin/inventory", icon: Boxes },
+  { label: "Coupons", href: "/admin/coupons", icon: BadgePercent },
   { label: "Payments", href: "/admin/payments", icon: ReceiptText },
   { label: "Settings", href: "/admin/settings", icon: Settings },
 ];
@@ -167,13 +172,12 @@ export function AdminShell({ children }: { children: ReactNode }) {
             </label>
             <label className="block text-sm font-semibold">
               Password
-              <input
-                type="password"
+              <PasswordInput
                 required
                 autoComplete="current-password"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
-                className="mt-2 w-full rounded-xl border border-[#dfe4dc] px-4 py-3 outline-none focus:border-[#173f35]"
+                className="w-full rounded-xl border border-[#dfe4dc] py-3 pl-4 pr-11 outline-none focus:border-[#173f35]"
               />
             </label>
             {notice && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{notice}</p>}

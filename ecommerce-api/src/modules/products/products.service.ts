@@ -1,4 +1,6 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { randomBytes } from 'node:crypto';
 import { CreateProductDto } from './dto/create-product.dto.js';
 import { UpdateProductDto } from './dto/update-product.dto.js';
 import { ProductGalleryImageDto } from './dto/update-product-gallery.dto.js';
@@ -14,43 +16,76 @@ import {
 export class ProductsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  create(dto: CreateProductDto) {
-    return this.prisma.product.create({
-      data: {
-        name: dto.name,
-        slug: dto.slug,
-        sku: dto.sku,
-        shortDescription: dto.shortDescription,
-        description: dto.description,
-        regularPrice: dto.regularPrice?.toFixed(2),
-        salePrice: dto.salePrice?.toFixed(2),
-        specifications: dto.specifications?.map(({ name, value }) => ({ name, value })),
-        stockQuantity: dto.stockQuantity,
-        categoryId: dto.categoryId,
-        currency: dto.currency,
-        brandId: dto.brandId,
-        status: dto.status,
-        inventory: dto.stockQuantity
-          ? {
-              create: {
-                quantity: dto.stockQuantity,
-                movements: {
-                  create: {
-                    quantityDelta: dto.stockQuantity,
-                    reason: 'Opening stock',
+  async create(dto: CreateProductDto) {
+    const name = dto.name.trim();
+    const slug = await this.generateUniqueSlug(name);
+    const sku = `WW-${randomBytes(6).toString('hex').toUpperCase()}`;
+    try {
+      return await this.prisma.product.create({
+        data: {
+          name,
+          slug,
+          sku,
+          shortDescription: dto.shortDescription?.trim() || null,
+          description: dto.description?.trim() || null,
+          regularPrice: dto.regularPrice?.toFixed(2),
+          salePrice: dto.salePrice?.toFixed(2),
+          specifications: dto.specifications?.map(({ name, value }) => ({ name: name.trim(), value: value.trim() })),
+          stockQuantity: dto.stockQuantity ?? 0,
+          categoryId: dto.categoryId || null,
+          currency: dto.currency ?? 'KES',
+          brandId: dto.brandId || null,
+          status: dto.status ?? 'DRAFT',
+          inventory: dto.stockQuantity
+            ? {
+                create: {
+                  quantity: dto.stockQuantity,
+                  movements: {
+                    create: {
+                      quantityDelta: dto.stockQuantity,
+                      reason: 'Opening stock',
+                    },
                   },
                 },
-              },
-            }
-          : { create: { quantity: 0 } },
-      },
-      include: {
-        category: true,
-        brand: true,
-        images: { orderBy: { sortOrder: 'asc' } },
-        inventory: true,
-      },
-    });
+              }
+            : { create: { quantity: 0 } },
+        },
+        include: {
+          category: true,
+          brand: true,
+          images: { orderBy: { sortOrder: 'asc' } },
+          inventory: true,
+        },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError) {
+        if (error.code === 'P2002') {
+          const targets = Array.isArray(error.meta?.target) ? error.meta.target.join(', ') : String(error.meta?.target ?? 'slug or SKU');
+          throw new ConflictException(`A product already uses this ${targets}. Choose a unique product slug and SKU.`);
+        }
+        if (error.code === 'P2003') {
+          throw new BadRequestException('The selected category or brand is no longer available. Refresh the form and try again.');
+        }
+      }
+      throw error;
+    }
+  }
+
+  private async generateUniqueSlug(name: string) {
+    const base = name
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'product';
+
+    for (let suffix = 1; suffix <= 100; suffix += 1) {
+      const slug = suffix === 1 ? base : `${base}-${suffix}`;
+      const existing = await this.prisma.product.findUnique({ where: { slug }, select: { id: true } });
+      if (!existing) return slug;
+    }
+
+    return `${base}-${randomBytes(4).toString('hex')}`;
   }
 
   findAll(categorySlug?: string, query?: string) {

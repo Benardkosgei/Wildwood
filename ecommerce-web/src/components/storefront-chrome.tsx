@@ -6,7 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, Heart, MapPin, Menu, Search, ShoppingBag, UserRound, X } from "lucide-react";
 import { FaFacebookF, FaInstagram, FaTiktok, FaWhatsapp, FaYoutube } from "react-icons/fa6";
 import { StoreBrandLink } from "@/components/store-brand-link";
-import { API_V1 } from "@/lib/api";
+import { API_V1, mediaUrl } from "@/lib/api";
 
 type StoreSettings = {
   storeName: string;
@@ -50,6 +50,7 @@ type SessionUser = {
   email: string;
   firstName: string | null;
   lastName: string | null;
+  savedItemCount: number;
 };
 
 export function StorefrontChrome({ children }: { children: ReactNode }) {
@@ -57,8 +58,22 @@ export function StorefrontChrome({ children }: { children: ReactNode }) {
   const isAdmin = pathname?.startsWith("/admin") ?? false;
   const [settings, setSettings] = useState(defaultSettings);
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
+  const [cartItemCount, setCartItemCount] = useState(0);
   const [menuOpenPath, setMenuOpenPath] = useState<string | null>(null);
   const mobileMenuOpen = menuOpenPath !== null && menuOpenPath === pathname;
+
+  useEffect(() => {
+    function updateFavicon(event: Event) {
+      const faviconUrl = (event as CustomEvent<{ faviconUrl?: string | null }>).detail?.faviconUrl;
+      if (faviconUrl === undefined) return;
+      const href = faviconUrl ? mediaUrl(faviconUrl) : "/favicon.ico";
+      document.querySelectorAll<HTMLLinkElement>('link[rel~="icon"]').forEach((link) => {
+        link.href = href;
+      });
+    }
+    window.addEventListener("wildwood-store-settings-updated", updateFavicon);
+    return () => window.removeEventListener("wildwood-store-settings-updated", updateFavicon);
+  }, []);
 
   useEffect(() => {
     if (isAdmin) return;
@@ -96,7 +111,7 @@ export function StorefrontChrome({ children }: { children: ReactNode }) {
     if (isAdmin) return;
 
     const controller = new AbortController();
-    fetch("/api/auth/session", { cache: "no-store", signal: controller.signal })
+    const loadSession = () => fetch("/api/auth/session", { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) return { authenticated: false, user: null };
         return (await response.json()) as { authenticated: boolean; user: SessionUser | null };
@@ -107,11 +122,41 @@ export function StorefrontChrome({ children }: { children: ReactNode }) {
       .catch((error: unknown) => {
         if (error instanceof Error && error.name === "AbortError") return;
       });
+    const reloadSession = () => { void loadSession(); };
+    void loadSession();
+    window.addEventListener("wildwood-saved-items-updated", reloadSession);
 
     return () => {
       controller.abort();
+      window.removeEventListener("wildwood-saved-items-updated", reloadSession);
     };
   }, [isAdmin, pathname]);
+
+  useEffect(() => {
+    if (isAdmin) return;
+    const controller = new AbortController();
+    const loadCartCount = async () => {
+      const guestKey = window.localStorage.getItem("wildwood_guest_cart");
+      if (!guestKey) { setCartItemCount(0); return; }
+      try {
+        const response = await fetch(`${API_V1}/cart?guestKey=${encodeURIComponent(guestKey)}`, { cache: "no-store", signal: controller.signal });
+        if (!response.ok) return;
+        const cart = await response.json() as { items?: { quantity: number }[] } | null;
+        setCartItemCount((cart?.items ?? []).reduce((total, item) => total + item.quantity, 0));
+      } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") return;
+      }
+    };
+    const refreshCartCount = () => { void loadCartCount(); };
+    void loadCartCount();
+    window.addEventListener("wildwood-cart-updated", refreshCartCount);
+    window.addEventListener("storage", refreshCartCount);
+    return () => {
+      controller.abort();
+      window.removeEventListener("wildwood-cart-updated", refreshCartCount);
+      window.removeEventListener("storage", refreshCartCount);
+    };
+  }, [isAdmin]);
 
   if (isAdmin) return children;
 
@@ -208,19 +253,19 @@ export function StorefrontChrome({ children }: { children: ReactNode }) {
               </Link>
               <Link
                 href="/wishlist"
-                aria-label="Wishlist"
-                className="hidden items-center gap-2 rounded-xl px-2 py-2 text-sm font-semibold text-[#526258] transition hover:bg-[#f1f5f0] hover:text-[#173f35] md:inline-flex"
+                aria-label={`Saved items, ${sessionUser?.savedItemCount ?? 0} items`}
+                className="relative inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#f1f5f0] text-[#29483e] transition hover:bg-[#e8eee6] hover:text-[#173f35]"
               >
-                <Heart size={19} aria-hidden="true" />
-                <span className="hidden xl:inline">Wishlist</span>
+                <Heart size={21} aria-hidden="true" />{Boolean(sessionUser?.savedItemCount) && <span className="absolute right-0 top-0 grid min-h-5 min-w-5 -translate-y-1/4 translate-x-1/4 place-items-center rounded-full border border-[#12372f] bg-white px-1 text-[10px] font-extrabold leading-none text-[#12372f]">{sessionUser?.savedItemCount}</span>}
               </Link>
               <Link
                 href="/cart"
-                aria-label="Shopping cart"
-                className="inline-flex items-center gap-2 rounded-full bg-[#173f35] px-3 py-2.5 text-sm font-bold text-white transition hover:bg-[#245b4e] sm:px-4"
+                aria-label={`Shopping cart, ${cartItemCount} items`}
+                className="relative inline-flex items-center gap-2 rounded-full bg-[#173f35] px-3 py-2.5 text-sm font-bold text-white transition hover:bg-[#245b4e] sm:px-4"
               >
                 <ShoppingBag size={18} aria-hidden="true" />
                 <span className="hidden sm:inline">Cart</span>
+                {Boolean(cartItemCount) && <span className="absolute right-0 top-0 grid min-h-5 min-w-5 -translate-y-1/4 translate-x-1/4 place-items-center rounded-full border border-[#12372f] bg-white px-1 text-[10px] font-extrabold leading-none text-[#12372f]">{cartItemCount}</span>}
               </Link>
               <button
                 type="button"
@@ -262,8 +307,8 @@ export function StorefrontChrome({ children }: { children: ReactNode }) {
                       { href: "/login", label: "Sign in" },
                       { href: "/register", label: "Create account" },
                     ]),
-                { href: "/wishlist", label: "Wishlist" },
-                { href: "/cart", label: "Shopping cart" },
+                { href: "/wishlist", label: `Saved items${sessionUser?.savedItemCount ? ` (${sessionUser.savedItemCount})` : ""}` },
+                { href: "/cart", label: `Shopping cart${cartItemCount ? ` (${cartItemCount})` : ""}` },
               ].map((item) => (
                 <Link
                   key={item.href}
@@ -304,7 +349,7 @@ export function StorefrontChrome({ children }: { children: ReactNode }) {
             </ul>
           </nav>
 
-          <div>
+          <div id="support">
             <h2 className="text-sm font-bold uppercase tracking-[.14em] text-[#dce8df]">Store & support</h2>
             <div className="mt-4 space-y-3 text-sm text-[#c7d5ce]">
               {address && (

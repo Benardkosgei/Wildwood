@@ -1,11 +1,15 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Patch, Query, UseGuards } from '@nestjs/common';
 import { PaymentsService } from './payments.service.js';
+import { CheckoutService } from './checkout.service.js';
 import { AdminGuard } from '../store-settings/admin/admin.guard.js';
 
 @Controller('payments')
 @UseGuards(AdminGuard)
 export class PaymentsController {
-  constructor(private readonly paymentsService: PaymentsService) {}
+  constructor(
+    private readonly paymentsService: PaymentsService,
+    private readonly checkoutService: CheckoutService,
+  ) {}
 
   @Get()
   findAll(
@@ -19,5 +23,10 @@ export class PaymentsController {
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.paymentsService.findOne(id);
+  }
+
+  @Patch(':id/confirm-pod')
+  confirmPayOnDelivery(@Param('id') id: string) {
+    return this.checkoutService.confirmPayOnDelivery(id);
   }
 }

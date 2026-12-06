@@ -73,6 +73,7 @@ export default function PaymentDetailPage() {
   const { id } = useParams<{ id: string }>();
   const [payment, setPayment] = useState<Payment | null>(null);
   const [loading, setLoading] = useState(true);
+  const [confirmingPod, setConfirmingPod] = useState(false);
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
@@ -98,6 +99,38 @@ export default function PaymentDetailPage() {
     };
   }, [id]);
 
+  async function confirmPayOnDelivery() {
+    if (!payment) return;
+    setConfirmingPod(true);
+    setNotice("");
+    try {
+      const response = await fetch(`${API_V1}/payments/${payment.id}/confirm-pod`, {
+        method: "PATCH",
+        headers: adminHeaders(false),
+      });
+      if (!response.ok) {
+        const result = (await response.json()) as { message?: string | string[] };
+        throw new Error(
+          Array.isArray(result.message)
+            ? result.message.join(", ")
+            : result.message ?? "Could not confirm Pay on Delivery payment.",
+        );
+      }
+      const reloaded = await fetch(`${API_V1}/payments/${payment.id}`, {
+        headers: adminHeaders(false),
+      });
+      if (reloaded.ok) {
+        setPayment((await reloaded.json()) as Payment);
+      }
+    } catch (error) {
+      setNotice(
+        error instanceof Error ? error.message : "Could not confirm Pay on Delivery payment.",
+      );
+    } finally {
+      setConfirmingPod(false);
+    }
+  }
+
   const customerName = payment?.order.customer
     ? [payment.order.customer.firstName, payment.order.customer.lastName].filter(Boolean).join(" ")
       || payment.order.customer.user.email
@@ -118,7 +151,19 @@ export default function PaymentDetailPage() {
               <h1 className="mt-1 break-all text-3xl font-bold">{payment.reference}</h1>
               <p className="mt-2 text-sm text-[#718071]">Created {new Date(payment.createdAt).toLocaleString()}</p>
             </div>
-            <span className="rounded-full bg-[#edf1e9] px-3 py-1.5 text-sm font-bold">{payment.status.replaceAll("_", " ")}</span>
+            <div className="flex flex-wrap items-center gap-3">
+              {payment.channel === "PAY_ON_DELIVERY" && payment.status === "PENDING" && (
+                <button
+                  type="button"
+                  disabled={confirmingPod}
+                  onClick={() => void confirmPayOnDelivery()}
+                  className="rounded-full bg-[#173f35] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#245b4d] disabled:opacity-60"
+                >
+                  {confirmingPod ? "Updating…" : "Mark POD collected"}
+                </button>
+              )}
+              <span className="rounded-full bg-[#edf1e9] px-3 py-1.5 text-sm font-bold">{payment.status.replaceAll("_", " ")}</span>
+            </div>
           </div>
 
           <p className="mt-5 rounded-xl border border-[#dfe4dc] bg-white px-4 py-3 text-xs leading-5 text-[#718071]">

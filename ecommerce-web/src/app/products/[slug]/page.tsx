@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { WhatsAppLink } from "@/components/whatsapp-link";
+import { SaveProductButton } from "@/components/account/account-forms";
 import { API_V1, mediaUrl } from "@/lib/api";
 
 type Product = {
@@ -148,6 +149,7 @@ export default async function ProductDetailsPage({ params }: PageProps) {
                 Send a quote request or message us on WhatsApp to discuss pricing, sizing, installation and availability.
               </p>
             )}
+            <div className="mt-4"><SaveProductButton productId={product.id} /></div>
           </section>
         </div>
         {product.specifications?.length ? (

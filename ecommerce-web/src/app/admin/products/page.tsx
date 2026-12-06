@@ -12,7 +12,6 @@ type Product = {
   id: string;
   name: string;
   slug: string;
-  sku: string;
   regularPrice: string | null;
   currency: string;
   stockQuantity: number;
@@ -45,7 +44,6 @@ export default function ProductsAdminPage() {
 
   const columns: ColumnDef<Product>[] = [
       { accessorKey: "name", header: "Product", cell: (info) => <span className="font-semibold">{info.getValue<string>()}</span> },
-      { accessorKey: "sku", header: "SKU", cell: (info) => <span className="text-[#718071]">{info.getValue<string>()}</span> },
       {
         id: "category",
         header: "Category",

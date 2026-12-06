@@ -13,6 +13,7 @@ export class CartService {
   constructor(private readonly prisma: PrismaService) {}
 
   async create(dto: CreateCartDto) {
+    if (!dto.guestKey?.trim()) throw new BadRequestException('Guest cart key required');
     const product = await this.prisma.product.findFirst({
       where: { id: dto.productId, status: 'ACTIVE', deletedAt: null },
       select: {
@@ -41,7 +42,7 @@ export class CartService {
     }
 
     let cart = await this.prisma.cart.findFirst({
-      where: dto.guestKey ? { guestKey: dto.guestKey } : { customerId: null, guestKey: null },
+      where: { guestKey: dto.guestKey.trim() },
       include: { items: true },
     });
     if (!cart) {
@@ -71,12 +72,12 @@ export class CartService {
         },
       });
     }
-    return this.findOne(cart.id);
+    return this.findOne(cart.id, dto.guestKey);
   }
 
   findAll() {
     return this.prisma.cart.findMany({
-      include: { items: { include: { product: true, variant: true } } },
+      include: { items: { include: { product: { include: { images: { orderBy: { sortOrder: 'asc' }, take: 1 } } }, variant: true } } },
       orderBy: { updatedAt: 'desc' },
     });
   }
@@ -84,15 +85,16 @@ export class CartService {
   findByGuestKey(guestKey: string) {
     return this.prisma.cart.findFirst({
       where: { guestKey },
-      include: { items: { include: { product: true, variant: true } } },
+      include: { items: { include: { product: { include: { images: { orderBy: { sortOrder: 'asc' }, take: 1 } } }, variant: true } } },
       orderBy: { updatedAt: 'desc' },
     });
   }
 
-  findOne(id: string) {
-    return this.prisma.cart.findUnique({
-      where: { id },
-      include: { items: { include: { product: true, variant: true } } },
+  findOne(id: string, guestKey?: string) {
+    if (!guestKey) throw new UnauthorizedException('Guest cart key required');
+    return this.prisma.cart.findFirst({
+      where: { id, guestKey },
+      include: { items: { include: { product: { include: { images: { orderBy: { sortOrder: 'asc' }, take: 1 } } }, variant: true } } },
     });
   }
 

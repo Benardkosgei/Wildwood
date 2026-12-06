@@ -12,6 +12,6 @@ export function adminHeaders(contentType = true) {
   return headers;
 }
 
-export function notifyStoreSettingsUpdated() {
-  window.dispatchEvent(new Event("wildwood-store-settings-updated"));
+export function notifyStoreSettingsUpdated(faviconUrl?: string | null) {
+  window.dispatchEvent(new CustomEvent("wildwood-store-settings-updated", { detail: { faviconUrl } }));
 }

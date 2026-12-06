@@ -14,8 +14,6 @@ type ProductImage = { id: string; url: string; altText: string | null; sortOrder
 type GalleryImage = { key: string; id?: string; file?: File; url: string; altText: string };
 type ProductFormValues = {
   name: string;
-  slug: string;
-  sku: string;
   shortDescription: string;
   description: string;
   specifications: ProductSpecification[];
@@ -31,8 +29,6 @@ const allowedImageTypes = ["image/jpeg", "image/png", "image/webp"];
 
 const emptyForm: ProductFormValues = {
   name: "",
-  slug: "",
-  sku: "",
   shortDescription: "",
   description: "",
   specifications: [],
@@ -85,8 +81,6 @@ export function ProductForm({ productId }: { productId?: string }) {
           if (!productResponse.ok) throw new Error("Could not load product.");
           const product = await productResponse.json() as {
             name: string;
-            slug: string;
-            sku: string;
             regularPrice: string | null;
             stockQuantity: number;
             categoryId: string | null;
@@ -100,8 +94,6 @@ export function ProductForm({ productId }: { productId?: string }) {
           if (active) {
             setForm({
               name: product.name,
-              slug: product.slug,
-              sku: product.sku,
               shortDescription: product.shortDescription ?? "",
               description: product.description ?? "",
               specifications: product.specifications ?? [],
@@ -247,8 +239,6 @@ export function ProductForm({ productId }: { productId?: string }) {
     try {
       const body = {
         name: form.name,
-        slug: form.slug,
-        sku: form.sku,
         shortDescription: form.shortDescription,
         description: form.description,
         specifications: form.specifications.map(({ name, value }) => ({
@@ -306,8 +296,6 @@ export function ProductForm({ productId }: { productId?: string }) {
           <div className="grid gap-4 sm:grid-cols-2">
             {([
               ["name", "Product name", "text"],
-              ["slug", "Slug", "text"],
-              ["sku", "SKU", "text"],
               ["regularPrice", "Price", "number"],
               ...(!productId ? [["stockQuantity", "Initial stock quantity", "number"] as const] : []),
             ] as const).map(([field, label, type]) => (

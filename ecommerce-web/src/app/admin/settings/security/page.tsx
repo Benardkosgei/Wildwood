@@ -1,10 +1,11 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { PasswordInput } from "@/components/auth/password-input";
 import { API_V1 } from "@/lib/api";
 import { adminHeaders } from "@/lib/admin-api";
 
-const inputClass = "mt-2 w-full rounded-xl border border-[#dfe4dc] bg-white px-4 py-3 outline-none focus:border-[#173f35]";
+const inputClass = "w-full rounded-xl border border-[#dfe4dc] bg-white py-3 pl-4 pr-11 outline-none focus:border-[#173f35]";
 
 export default function SecuritySettingsPage() {
   const [currentPassword, setCurrentPassword] = useState("");
@@ -53,16 +54,16 @@ export default function SecuritySettingsPage() {
       <form onSubmit={changePassword} className="max-w-xl pt-5">
         <label className="block text-sm font-semibold">
           Current password
-          <input required type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} className={inputClass} />
+          <PasswordInput required autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} className={inputClass} />
         </label>
         <label className="mt-5 block text-sm font-semibold">
           New password
-          <input required minLength={12} type="password" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} className={inputClass} />
+          <PasswordInput required minLength={12} autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} className={inputClass} />
           <span className="mt-2 block text-xs font-normal text-[#718071]">Use at least 12 characters.</span>
         </label>
         <label className="mt-5 block text-sm font-semibold">
           Confirm new password
-          <input required minLength={12} type="password" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} className={inputClass} />
+          <PasswordInput required minLength={12} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} className={inputClass} />
         </label>
         {notice && <p role={error ? "alert" : "status"} className={`mt-5 rounded-xl px-4 py-3 text-sm ${error ? "bg-red-50 text-red-700" : "bg-[#edf1e9] text-[#536154]"}`}>{notice}</p>}
         <div className="mt-6 flex justify-end">

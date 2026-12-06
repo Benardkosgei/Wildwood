@@ -138,6 +138,7 @@ const publicSettingKeys = [
   'storeName',
   'storeTagline',
   'logoUrl',
+  'faviconUrl',
   'contactEmail',
   'contactPhone',
   'currency',
@@ -171,6 +172,7 @@ export class StoreSettingsController {
       storeName: values.storeName ?? 'Wildwood',
       storeTagline: values.storeTagline ?? '',
       logoUrl: values.logoUrl ?? null,
+      faviconUrl: values.faviconUrl ?? null,
       contactEmail: values.contactEmail ?? null,
       contactPhone: values.contactPhone ?? null,
       currency: values.currency ?? 'KES',
@@ -202,6 +204,7 @@ export class StoreSettingsController {
       storeName: values.storeName ?? 'Wildwood',
       storeTagline: values.storeTagline ?? '',
       logoUrl: values.logoUrl ?? '',
+      faviconUrl: values.faviconUrl ?? '',
       contactEmail: values.contactEmail ?? '',
       contactPhone: values.contactPhone ?? '',
       currency: values.currency ?? 'KES',
@@ -287,6 +290,49 @@ export class StoreSettingsController {
     if (setting) removeStoredImage(setting.value);
     await this.prisma.storeSetting.deleteMany({ where: { key: 'logoUrl' } });
     return { logoUrl: null };
+  }
+
+  @Post('admin/favicon')
+  @UseGuards(AdminGuard)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: createImageStorage(),
+      limits: { fileSize: MAX_IMAGE_SIZE },
+      fileFilter: imageFileFilter,
+    }),
+  )
+  async uploadFavicon(
+    @UploadedFile(
+      new ParseFilePipe({
+        validators: [new MaxFileSizeValidator({ maxSize: MAX_IMAGE_SIZE })],
+      }),
+    )
+    file: Express.Multer.File,
+  ) {
+    validateImageFile(file);
+    const faviconUrl = `/uploads/${file.filename}`;
+    const existing = await this.prisma.storeSetting.findUnique({ where: { key: 'faviconUrl' } });
+    try {
+      await this.prisma.storeSetting.upsert({
+        where: { key: 'faviconUrl' },
+        update: { value: faviconUrl },
+        create: { key: 'faviconUrl', value: faviconUrl },
+      });
+    } catch (error) {
+      removeUploadedFile(file.path);
+      throw error;
+    }
+    if (existing) removeStoredImage(existing.value);
+    return { faviconUrl };
+  }
+
+  @Delete('admin/favicon')
+  @UseGuards(AdminGuard)
+  async removeFavicon() {
+    const setting = await this.prisma.storeSetting.findUnique({ where: { key: 'faviconUrl' } });
+    if (setting) removeStoredImage(setting.value);
+    await this.prisma.storeSetting.deleteMany({ where: { key: 'faviconUrl' } });
+    return { faviconUrl: null };
   }
 
   @Get('whatsapp')

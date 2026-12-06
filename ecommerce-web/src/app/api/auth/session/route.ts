@@ -25,12 +25,26 @@ export async function GET() {
       firstName: string | null;
       lastName: string | null;
     };
+    let savedItemCount = 0;
+    try {
+      const savedItemsResponse = await fetch(`${API_V1}/auth/saved-items`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        cache: "no-store",
+      });
+      if (savedItemsResponse.ok) {
+        const savedItems = await savedItemsResponse.json() as unknown[];
+        savedItemCount = savedItems.length;
+      }
+    } catch {
+      // Session state remains valid if the saved-items count is temporarily unavailable.
+    }
     return NextResponse.json({
       authenticated: true,
       user: {
         email: profile.email,
         firstName: profile.firstName,
         lastName: profile.lastName,
+        savedItemCount,
       },
     });
   } catch {

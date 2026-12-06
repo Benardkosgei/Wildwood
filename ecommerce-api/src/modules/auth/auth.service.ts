@@ -14,6 +14,11 @@ import nodemailer from 'nodemailer';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { CreateAuthDto } from './dto/create-auth.dto.js';
 import { UpdateProfileDto } from './dto/auth-actions.dto.js';
+import {
+  CreateCustomerAddressDto,
+  CustomerSupportDto,
+  UpdateCustomerAddressDto,
+} from './dto/customer-account.dto.js';
 
 const REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
@@ -377,6 +382,205 @@ export class AuthService {
     });
   }
 
+  async getOrder(userId: string, orderId: string) {
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, customer: { is: { userId } } },
+      include: {
+        items: { select: { id: true, name: true, quantity: true, unitPrice: true, total: true, product: { select: { slug: true, images: { take: 1, orderBy: { sortOrder: 'asc' }, select: { url: true } } } } } },
+        addresses: true,
+        statusHistory: { orderBy: { createdAt: 'desc' } },
+        payments: { select: { id: true, reference: true, channel: true, amount: true, currency: true, status: true, createdAt: true }, orderBy: { createdAt: 'desc' } },
+      },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    return order;
+  }
+
+  async getSupportTickets(userId: string) {
+    const profile = await this.prisma.customerProfile.findUnique({ where: { userId }, select: { id: true } });
+    if (!profile) return [];
+    return this.prisma.customerSupportTicket.findMany({ where: { customerId: profile.id }, orderBy: { createdAt: 'desc' } });
+  }
+
+  getAllSupportTickets() {
+    return this.prisma.customerSupportTicket.findMany({
+      include: { customer: { select: { firstName: true, lastName: true, user: { select: { email: true } } } } },
+      orderBy: [{ status: 'asc' }, { updatedAt: 'desc' }],
+    });
+  }
+
+  async updateSupportTicket(ticketId: string, dto: { response?: string; status?: string }) {
+    const allowedStatuses = ['OPEN', 'IN_PROGRESS', 'CLOSED'];
+    if (dto.status && !allowedStatuses.includes(dto.status)) throw new BadRequestException('Invalid support ticket status');
+    const current = await this.prisma.customerSupportTicket.findUnique({ where: { id: ticketId }, select: { id: true } });
+    if (!current) throw new NotFoundException('Support request not found');
+    return this.prisma.customerSupportTicket.update({
+      where: { id: ticketId },
+      data: { ...(dto.response !== undefined ? { response: dto.response.trim() || null } : {}), ...(dto.status ? { status: dto.status } : {}) },
+    });
+  }
+
+  async getAddresses(userId: string) {
+    const profile = await this.prisma.customerProfile.upsert({
+      where: { userId },
+      create: { userId },
+      update: {},
+      select: { id: true },
+    });
+    return this.prisma.address.findMany({
+      where: { customerId: profile.id },
+      orderBy: [{ isDefault: 'desc' }, { type: 'asc' }, { recipient: 'asc' }],
+    });
+  }
+
+  async createAddress(userId: string, dto: CreateCustomerAddressDto) {
+    const profile = await this.prisma.customerProfile.upsert({
+      where: { userId },
+      create: { userId },
+      update: {},
+      select: { id: true },
+    });
+    return this.prisma.$transaction(async (transaction) => {
+      if (dto.isDefault) {
+        await transaction.address.updateMany({ where: { customerId: profile.id, type: dto.type }, data: { isDefault: false } });
+      }
+      return transaction.address.create({
+        data: {
+          ...dto,
+          customerId: profile.id,
+          recipient: dto.recipient.trim(),
+          phone: dto.phone.trim(),
+          line1: dto.line1.trim(),
+          line2: dto.line2?.trim() || null,
+          county: dto.county.trim(),
+          town: dto.town.trim(),
+          estate: dto.estate?.trim() || null,
+          postalCode: dto.postalCode?.trim() || null,
+        },
+      });
+    });
+  }
+
+  async updateAddress(userId: string, addressId: string, dto: UpdateCustomerAddressDto) {
+    const profile = await this.prisma.customerProfile.findUnique({ where: { userId }, select: { id: true } });
+    if (!profile) throw new NotFoundException('Address not found');
+    const address = await this.prisma.address.findFirst({ where: { id: addressId, customerId: profile.id }, select: { id: true, type: true } });
+    if (!address) throw new NotFoundException('Address not found');
+    return this.prisma.$transaction(async (transaction) => {
+      if (dto.isDefault) {
+        await transaction.address.updateMany({ where: { customerId: profile.id, type: dto.type ?? address.type }, data: { isDefault: false } });
+      }
+      return transaction.address.update({
+        where: { id: addressId },
+        data: {
+          ...dto,
+          ...(dto.recipient !== undefined ? { recipient: dto.recipient.trim() } : {}),
+          ...(dto.phone !== undefined ? { phone: dto.phone.trim() } : {}),
+          ...(dto.line1 !== undefined ? { line1: dto.line1.trim() } : {}),
+          ...(dto.line2 !== undefined ? { line2: dto.line2?.trim() || null } : {}),
+          ...(dto.county !== undefined ? { county: dto.county.trim() } : {}),
+          ...(dto.town !== undefined ? { town: dto.town.trim() } : {}),
+          ...(dto.estate !== undefined ? { estate: dto.estate?.trim() || null } : {}),
+          ...(dto.postalCode !== undefined ? { postalCode: dto.postalCode?.trim() || null } : {}),
+        },
+      });
+    });
+  }
+
+  async removeAddress(userId: string, addressId: string) {
+    const profile = await this.prisma.customerProfile.findUnique({ where: { userId }, select: { id: true } });
+    if (!profile) throw new NotFoundException('Address not found');
+    const result = await this.prisma.address.deleteMany({ where: { id: addressId, customerId: profile.id } });
+    if (!result.count) throw new NotFoundException('Address not found');
+    return { id: addressId };
+  }
+
+  async getSavedItems(userId: string) {
+    const profile = await this.prisma.customerProfile.findUnique({ where: { userId }, select: { id: true } });
+    if (!profile) return [];
+    const wishlist = await this.prisma.wishlist.findUnique({
+      where: { customerId: profile.id },
+      include: {
+        items: {
+          where: { product: { status: 'ACTIVE', deletedAt: null } },
+          include: {
+            product: {
+              select: {
+                id: true,
+                name: true,
+                slug: true,
+                regularPrice: true,
+                salePrice: true,
+                images: { orderBy: { sortOrder: 'asc' }, take: 1, select: { url: true, altText: true } },
+              },
+            },
+          },
+          orderBy: { id: 'desc' },
+        },
+      },
+    });
+    return wishlist?.items ?? [];
+  }
+
+  async addSavedItem(userId: string, productId: string) {
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, status: 'ACTIVE', deletedAt: null },
+      select: { id: true },
+    });
+    if (!product) throw new NotFoundException('Product is not available');
+    const profile = await this.prisma.customerProfile.upsert({
+      where: { userId }, create: { userId }, update: {}, select: { id: true },
+    });
+    const wishlist = await this.prisma.wishlist.upsert({
+      where: { customerId: profile.id },
+      create: { customerId: profile.id },
+      update: {},
+      select: { id: true },
+    });
+    return this.prisma.wishlistItem.upsert({
+      where: { wishlistId_productId: { wishlistId: wishlist.id, productId } },
+      create: { wishlistId: wishlist.id, productId },
+      update: {},
+      include: { product: { select: { id: true, name: true, slug: true } } },
+    });
+  }
+
+  async removeSavedItem(userId: string, itemId: string) {
+    const profile = await this.prisma.customerProfile.findUnique({ where: { userId }, select: { id: true } });
+    if (!profile) throw new NotFoundException('Saved item not found');
+    const wishlist = await this.prisma.wishlist.findUnique({ where: { customerId: profile.id }, select: { id: true } });
+    if (!wishlist) throw new NotFoundException('Saved item not found');
+    const result = await this.prisma.wishlistItem.deleteMany({ where: { id: itemId, wishlistId: wishlist.id } });
+    if (!result.count) throw new NotFoundException('Saved item not found');
+    return { id: itemId };
+  }
+
+  async getPayments(userId: string) {
+    return this.prisma.payment.findMany({
+      where: { order: { customer: { is: { userId } } } },
+      select: {
+        id: true,
+        reference: true,
+        channel: true,
+        amount: true,
+        currency: true,
+        status: true,
+        createdAt: true,
+        order: { select: { id: true, orderNumber: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async createSupportRequest(userId: string, dto: CustomerSupportDto) {
+    const profile = await this.prisma.customerProfile.upsert({
+      where: { userId }, create: { userId }, update: {}, select: { id: true },
+    });
+    const ticket = await this.prisma.customerSupportTicket.create({
+      data: { customerId: profile.id, subject: dto.subject.trim(), message: dto.message.trim() },
+    });
+    return { id: ticket.id, message: 'Your support request has been received and saved to your account.' };
+  }
   async changePassword(userId: string, currentPassword: string, newPassword: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },

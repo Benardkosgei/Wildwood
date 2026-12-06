@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { AuthService } from './auth.service.js';
 import { CreateAuthDto } from './dto/create-auth.dto.js';
@@ -12,6 +12,8 @@ import {
   UpdateProfileDto,
 } from './dto/auth-actions.dto.js';
 import { AuthGuard } from './auth.guard.js';
+import { CreateCustomerAddressDto, CreateSavedItemDto, CustomerSupportDto, UpdateCustomerAddressDto, UpdateSupportTicketDto } from './dto/customer-account.dto.js';
+import { AdminGuard } from '../store-settings/admin/admin.guard.js';
 
 @Controller('auth')
 @UseGuards(ThrottlerGuard)
@@ -74,6 +76,85 @@ export class AuthController {
   @UseGuards(AuthGuard)
   orders(@Req() request: { userId: string }) {
     return this.authService.getOrders(request.userId);
+  }
+
+  @Get('orders/:id')
+  @UseGuards(AuthGuard)
+  order(@Req() request: { userId: string }, @Param('id') id: string) {
+    return this.authService.getOrder(request.userId, id);
+  }
+
+  @Get('support')
+  @UseGuards(AuthGuard)
+  supportHistory(@Req() request: { userId: string }) {
+    return this.authService.getSupportTickets(request.userId);
+  }
+
+  @Get('admin/support')
+  @UseGuards(AdminGuard)
+  allSupportTickets() {
+    return this.authService.getAllSupportTickets();
+  }
+
+  @Patch('admin/support/:id')
+  @UseGuards(AdminGuard)
+  updateSupportTicket(@Param('id') id: string, @Body() dto: UpdateSupportTicketDto) {
+    return this.authService.updateSupportTicket(id, dto);
+  }
+
+  @Get('addresses')
+  @UseGuards(AuthGuard)
+  addresses(@Req() request: { userId: string }) {
+    return this.authService.getAddresses(request.userId);
+  }
+
+  @Post('addresses')
+  @UseGuards(AuthGuard)
+  createAddress(@Req() request: { userId: string }, @Body() dto: CreateCustomerAddressDto) {
+    return this.authService.createAddress(request.userId, dto);
+  }
+
+  @Patch('addresses/:id')
+  @UseGuards(AuthGuard)
+  updateAddress(@Req() request: { userId: string }, @Param('id') id: string, @Body() dto: UpdateCustomerAddressDto) {
+    return this.authService.updateAddress(request.userId, id, dto);
+  }
+
+  @Delete('addresses/:id')
+  @UseGuards(AuthGuard)
+  removeAddress(@Req() request: { userId: string }, @Param('id') id: string) {
+    return this.authService.removeAddress(request.userId, id);
+  }
+
+  @Get('saved-items')
+  @UseGuards(AuthGuard)
+  savedItems(@Req() request: { userId: string }) {
+    return this.authService.getSavedItems(request.userId);
+  }
+
+  @Post('saved-items')
+  @UseGuards(AuthGuard)
+  addSavedItem(@Req() request: { userId: string }, @Body() dto: CreateSavedItemDto) {
+    return this.authService.addSavedItem(request.userId, dto.productId);
+  }
+
+  @Delete('saved-items/:id')
+  @UseGuards(AuthGuard)
+  removeSavedItem(@Req() request: { userId: string }, @Param('id') id: string) {
+    return this.authService.removeSavedItem(request.userId, id);
+  }
+
+  @Get('payments')
+  @UseGuards(AuthGuard)
+  payments(@Req() request: { userId: string }) {
+    return this.authService.getPayments(request.userId);
+  }
+
+  @Post('support')
+  @UseGuards(AuthGuard)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  support(@Req() request: { userId: string }, @Body() dto: CustomerSupportDto) {
+    return this.authService.createSupportRequest(request.userId, dto);
   }
 
   @Patch('password')

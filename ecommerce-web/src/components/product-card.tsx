@@ -4,6 +4,7 @@ import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { WhatsAppLink } from "@/components/whatsapp-link";
+import { SaveProductButton } from "@/components/account/account-forms";
 import { API_V1 } from "@/lib/api";
 
 type ProductCardProps = {
@@ -34,6 +35,7 @@ export function ProductCard({ id, name, slug, price, category, image, whatsappNu
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ productId: id, quantity: 1, guestKey }),
       });
+      if (response.ok) window.dispatchEvent(new Event("wildwood-cart-updated"));
       setStatus(response.ok ? "added" : "error");
     } catch {
       setStatus("error");
@@ -74,11 +76,11 @@ export function ProductCard({ id, name, slug, price, category, image, whatsappNu
           ) : (
             <button
               type="button"
-              disabled={status === "adding" || status === "added"}
+              disabled={status === "adding"}
               onClick={addToCart}
               className={`${actionButtonClass} border border-[#173f35] hover:bg-[#173f35] hover:text-white disabled:cursor-default disabled:opacity-70`}
             >
-              {status === "adding" ? "Adding..." : status === "added" ? "Added to cart" : status === "error" ? "Try again" : "Add to cart"}
+              {status === "adding" ? "Adding..." : status === "added" ? "Add another" : status === "error" ? "Try again" : "Add to cart"}
             </button>
           )}
           <WhatsAppLink
@@ -87,6 +89,7 @@ export function ProductCard({ id, name, slug, price, category, image, whatsappNu
             className={`${actionButtonClass} gap-1 bg-[#25d366] text-white hover:bg-[#1fb957] sm:gap-1.5`}
           />
         </div>
+        <div className="pt-2"><SaveProductButton productId={id} /></div>
       </div>
     </article>
   );

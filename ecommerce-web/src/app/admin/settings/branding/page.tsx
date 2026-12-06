@@ -12,7 +12,7 @@ type SocialLinks = {
   youtubeUrl: string;
 };
 
-type BrandingSettings = { storeName: string; logoUrl: string } & SocialLinks;
+type BrandingSettings = { storeName: string; logoUrl: string; faviconUrl: string } & SocialLinks;
 
 const socialNetworks: { key: keyof SocialLinks; label: string; placeholder: string }[] = [
   { key: "facebookUrl", label: "Facebook", placeholder: "https://www.facebook.com/your-page" },
@@ -30,6 +30,7 @@ export default function BrandingSettingsPage() {
   const [settings, setSettings] = useState<BrandingSettings>({
     storeName: "Wildwood",
     logoUrl: "",
+    faviconUrl: "",
     facebookUrl: "",
     tiktokUrl: "",
     instagramUrl: "",
@@ -56,6 +57,7 @@ export default function BrandingSettingsPage() {
           setSettings({
             storeName: data.storeName ?? "Wildwood",
             logoUrl: data.logoUrl ?? "",
+            faviconUrl: data.faviconUrl ?? "",
             facebookUrl: data.facebookUrl ?? "",
             tiktokUrl: data.tiktokUrl ?? "",
             instagramUrl: data.instagramUrl ?? "",
@@ -169,6 +171,66 @@ export default function BrandingSettingsPage() {
     }
   }
 
+  async function uploadFavicon(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const body = new FormData(form);
+    const file = body.get("file");
+    if (!(file instanceof File) || !file.name) {
+      setNotice("Choose a favicon image first.");
+      return;
+    }
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setNotice("Favicon must be a PNG, JPEG, or WebP image.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setNotice("Favicon must be 5 MB or smaller.");
+      return;
+    }
+    setBusy(true);
+    setNotice("");
+    try {
+      const response = await fetch(`${API_V1}/store-settings/admin/favicon`, {
+        method: "POST",
+        headers: adminHeaders(false),
+        body,
+      });
+      const data = await response.json() as { faviconUrl?: string; message?: string | string[] };
+      if (!response.ok || !data.faviconUrl) {
+        throw new Error(Array.isArray(data.message) ? data.message.join(", ") : data.message ?? "Could not upload favicon.");
+      }
+      setSettings((current) => ({ ...current, faviconUrl: data.faviconUrl! }));
+      notifyStoreSettingsUpdated(data.faviconUrl);
+      form.reset();
+      setNotice("Favicon uploaded.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not upload favicon.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeFavicon() {
+    setBusy(true);
+    setNotice("");
+    try {
+      const response = await fetch(`${API_V1}/store-settings/admin/favicon`, {
+        method: "DELETE",
+        headers: adminHeaders(false),
+      });
+      const data = await response.json() as { message?: string | string[] };
+      if (!response.ok) throw new Error(Array.isArray(data.message) ? data.message.join(", ") : data.message ?? "Could not remove favicon.");
+      setSettings((current) => ({ ...current, faviconUrl: "" }));
+      notifyStoreSettingsUpdated(null);
+      setNotice("Favicon removed.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not remove favicon.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="rounded-2xl border border-[#dfe4dc] bg-white p-5 sm:p-7">
       <div className="border-b border-[#edf0ea] pb-5">
@@ -220,6 +282,28 @@ export default function BrandingSettingsPage() {
               </button>
             </div>
           </form>
+
+          <div className="mt-8 border-t border-[#edf0ea] pt-6">
+            <h3 className="text-lg font-bold">Browser favicon</h3>
+            <p className="mt-1 text-sm leading-6 text-[#718071]">Upload a square PNG, JPEG, or WebP image up to 5 MB. It will appear in browser tabs for the storefront and admin.</p>
+            <div className="mt-4 flex items-center gap-4">
+              <div className="grid h-16 w-16 place-items-center overflow-hidden rounded-xl border border-dashed border-[#cfd7cb] bg-[#f7f8f4] p-2">
+                {settings.faviconUrl ? (
+                  <div role="img" aria-label="Current browser favicon" className="h-full w-full bg-contain bg-center bg-no-repeat" style={{ backgroundImage: `url("${mediaUrl(settings.faviconUrl)}")` }} />
+                ) : <span className="text-center text-xs text-[#718071]">Default</span>}
+              </div>
+              {settings.faviconUrl && <button type="button" disabled={busy} onClick={removeFavicon} className="text-sm font-bold text-[#9a4b43] underline underline-offset-2 disabled:opacity-60">Remove favicon</button>}
+            </div>
+            <form onSubmit={uploadFavicon} className="mt-4">
+              <label className="block text-sm font-semibold">
+                Favicon image
+                <input type="file" name="file" accept="image/png,image/jpeg,image/webp" required className="mt-2 block w-full rounded-xl border border-[#dfe4dc] bg-white px-4 py-3 text-sm file:mr-4 file:rounded-lg file:border-0 file:bg-[#edf1e9] file:px-3 file:py-2 file:font-bold" />
+              </label>
+              <div className="mt-4 flex justify-end">
+                <button type="submit" disabled={busy} className="rounded-xl bg-[#173f35] px-5 py-3 text-sm font-bold text-white disabled:opacity-60">{busy ? "Uploading…" : "Upload favicon"}</button>
+              </div>
+            </form>
+          </div>
 
           <div className="mt-8 border-t border-[#edf0ea] pt-6">
             <h3 className="text-lg font-bold">Social media links</h3>

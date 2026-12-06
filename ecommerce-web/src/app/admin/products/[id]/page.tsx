@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { API_V1, mediaUrl } from "@/lib/api";
 
 type Product = {
@@ -27,6 +28,8 @@ export default function ProductDetailsPage() {
   const [product, setProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const [thumbnailStart, setThumbnailStart] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -36,7 +39,11 @@ export default function ProductDetailsPage() {
         return response.json() as Promise<Product>;
       })
       .then((data) => {
-        if (active) setProduct(data);
+        if (active) {
+          setProduct(data);
+          setActiveImageIndex(0);
+          setThumbnailStart(0);
+        }
       })
       .catch((reason: unknown) => {
         if (active) setError(reason instanceof Error ? reason.message : "Could not load product.");
@@ -48,6 +55,10 @@ export default function ProductDetailsPage() {
       active = false;
     };
   }, [id]);
+
+  const images = product?.images ?? [];
+  const activeImage = images[activeImageIndex] ?? images[0];
+  const canSlide = images.length > 4;
 
   return (
     <div className="mx-auto max-w-[1100px] px-5 py-8 lg:px-8">
@@ -74,34 +85,69 @@ export default function ProductDetailsPage() {
           </div>
           <section className="mt-6 grid gap-6 rounded-2xl border border-[#dfe4dc] bg-white p-6 md:grid-cols-[minmax(0,1fr)_1.2fr]">
             <div className="space-y-3">
-              {product.images?.[0] ? (
-                <div className="relative min-h-64 overflow-hidden rounded-xl bg-[#edf1e9]">
+              {activeImage ? (
+                <div className="relative aspect-[4/3] overflow-hidden rounded-xl bg-[#edf1e9]">
                   <Image
-                    src={mediaUrl(product.images[0].url)}
-                    alt={product.images[0].altText ?? product.name}
+                    src={mediaUrl(activeImage.url)}
+                    alt={activeImage.altText ?? product.name}
                     fill
                     unoptimized
                     sizes="(max-width: 768px) 100vw, 480px"
-                    className="object-cover"
+                    className="object-contain"
                   />
                 </div>
               ) : (
                 <div className="grid min-h-64 place-items-center rounded-xl bg-[#edf1e9] text-sm text-[#718071]">No product image</div>
               )}
-              {product.images && product.images.length > 1 && (
-                <div className="grid grid-cols-4 gap-2" aria-label="Product gallery">
-                  {product.images.slice(1).map((image) => (
-                    <div key={image.url} className="relative aspect-square overflow-hidden rounded-lg bg-[#edf1e9]">
-                      <Image
-                        src={mediaUrl(image.url)}
-                        alt={image.altText ?? product.name}
-                        fill
-                        unoptimized
-                        sizes="120px"
-                        className="object-cover"
-                      />
-                    </div>
-                  ))}
+              {images.length > 0 && (
+                <div className="flex items-center gap-2" aria-label="Product gallery">
+                  {canSlide && (
+                    <button
+                      type="button"
+                      onClick={() => setThumbnailStart((current) => Math.max(0, current - 1))}
+                      disabled={thumbnailStart === 0}
+                      aria-label="Show previous product images"
+                      className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-[#dfe4dc] text-[#536154] transition hover:border-[#173f35] hover:text-[#173f35] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <ChevronLeft size={18} aria-hidden="true" />
+                    </button>
+                  )}
+                  <div className="grid min-w-0 flex-1 grid-cols-4 gap-2">
+                    {images.slice(thumbnailStart, thumbnailStart + 4).map((image, visibleIndex) => {
+                      const imageIndex = thumbnailStart + visibleIndex;
+                      const selected = imageIndex === activeImageIndex;
+                      return (
+                        <button
+                          key={image.url}
+                          type="button"
+                          onClick={() => setActiveImageIndex(imageIndex)}
+                          aria-label={`Show product image ${imageIndex + 1}`}
+                          aria-pressed={selected}
+                          className={`relative aspect-square overflow-hidden rounded-lg border-2 bg-[#edf1e9] transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#173f35] ${selected ? "border-[#173f35] ring-2 ring-[#173f35]/15" : "border-transparent hover:border-[#9aaa94]"}`}
+                        >
+                          <Image
+                            src={mediaUrl(image.url)}
+                            alt={image.altText ?? `${product.name} image ${imageIndex + 1}`}
+                            fill
+                            unoptimized
+                            sizes="120px"
+                            className="object-cover"
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {canSlide && (
+                    <button
+                      type="button"
+                      onClick={() => setThumbnailStart((current) => Math.min(images.length - 4, current + 1))}
+                      disabled={thumbnailStart >= images.length - 4}
+                      aria-label="Show more product images"
+                      className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-[#dfe4dc] text-[#536154] transition hover:border-[#173f35] hover:text-[#173f35] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <ChevronRight size={18} aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
               )}
             </div>
