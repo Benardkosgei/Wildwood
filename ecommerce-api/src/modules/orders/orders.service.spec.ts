@@ -31,7 +31,7 @@ describe('OrdersService', () => {
       $transaction: vi.fn((callback) => callback(transaction)),
       order: { findMany: vi.fn() },
     };
-    service = new OrdersService(prisma as unknown as PrismaService);
+    service = new OrdersService(prisma as unknown as PrismaService, { sendMail: vi.fn() } as any);
   });
 
   it('records an allowed status transition and its note atomically', async () => {

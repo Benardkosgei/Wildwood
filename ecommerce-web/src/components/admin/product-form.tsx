@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "r
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { API_V1, mediaUrl } from "@/lib/api";
 import { adminHeaders } from "@/lib/admin-api";
+import { toast as swalToast } from "@/lib/swal";
 
 type Category = { id: string; name: string };
 type ProductSpecification = { name: string; value: string };
@@ -54,7 +55,6 @@ export function ProductForm({ productId }: { productId?: string }) {
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(Boolean(productId));
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
   const [createdProductId, setCreatedProductId] = useState<string | null>(null);
   const previewUrls = useRef(new Set<string>());
 
@@ -113,7 +113,7 @@ export function ProductForm({ productId }: { productId?: string }) {
           }
         }
       } catch (error) {
-        if (active) setNotice(error instanceof Error ? error.message : "Could not load product form.");
+        if (active) void swalToast("error", "Could not load form", error instanceof Error ? error.message : "Could not load product form.");
       } finally {
         if (active) setLoading(false);
       }
@@ -128,12 +128,12 @@ export function ProductForm({ productId }: { productId?: string }) {
     const files = Array.from(event.currentTarget.files ?? []);
     event.currentTarget.value = "";
     if (gallery.length + files.length > maxGalleryImages) {
-      setNotice(`A product can have up to ${maxGalleryImages} images.`);
+      void swalToast("error", "Too many images", `A product can have up to ${maxGalleryImages} images.`);
       return;
     }
     const invalidFile = files.find((file) => !allowedImageTypes.includes(file.type) || file.size > maxImageSize);
     if (invalidFile) {
-      setNotice("Images must be PNG, JPEG, or WebP files no larger than 5 MB each.");
+      void swalToast("error", "Invalid image", "Images must be PNG, JPEG, or WebP files no larger than 5 MB each.");
       return;
     }
     const newImages = files.map((file) => {
@@ -146,7 +146,6 @@ export function ProductForm({ productId }: { productId?: string }) {
         altText: file.name.replace(/\.[^.]+$/, ""),
       };
     });
-    setNotice("");
     setGallery((current) => [...current, ...newImages]);
   }
 
@@ -235,7 +234,6 @@ export function ProductForm({ productId }: { productId?: string }) {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    setNotice("");
     try {
       const body = {
         name: form.name,
@@ -268,7 +266,9 @@ export function ProductForm({ productId }: { productId?: string }) {
       try {
         await saveGallery(savedProductId);
       } catch (error) {
-        setNotice(
+        void swalToast(
+          "error",
+          "Gallery error",
           `Product details were saved, but the gallery could not be fully updated: ${
             error instanceof Error ? error.message : "Unknown image error."
           }`,
@@ -277,7 +277,7 @@ export function ProductForm({ productId }: { productId?: string }) {
       }
       router.push(`/admin/products/${savedProductId}`);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : `Could not ${productId ? "update" : "create"} product.`);
+      void swalToast("error", productId ? "Could not update product" : "Could not create product", error instanceof Error ? error.message : undefined);
     } finally {
       setBusy(false);
     }
@@ -517,7 +517,6 @@ export function ProductForm({ productId }: { productId?: string }) {
               Stock is managed in <Link href="/admin/inventory" className="font-bold text-[#173f35] underline">Inventory</Link> so every adjustment is recorded.
             </p>
           )}
-          {notice && <p role="alert" className="mt-5 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{notice}</p>}
           <div className="mt-6 flex justify-end gap-2">
             <Link
               href={productId ? `/admin/products/${productId}` : "/admin/products"}

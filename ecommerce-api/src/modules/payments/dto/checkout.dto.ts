@@ -13,6 +13,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 
+
 export const paymentMethods = ['MPESA', 'CARD', 'PAY_ON_DELIVERY'] as const;
 export type PaymentMethodValue = (typeof paymentMethods)[number];
 
@@ -89,6 +90,11 @@ export class CreateCheckoutDto {
   @Type(() => CheckoutShippingAddressDto)
   shippingAddress: CheckoutShippingAddressDto;
 
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  couponCode?: string;
+
   @ArrayMinSize(1)
   @ArrayMaxSize(3)
   @ValidateNested({ each: true })
@@ -105,13 +111,4 @@ export class RetryPaymentDto {
   @IsString()
   @MaxLength(30)
   mpesaPhone?: string;
-}
-
-export class SimulatePaymentDto {
-  @IsString()
-  @MinLength(8)
-  orderToken: string;
-
-  @IsIn(['SUCCESSFUL', 'FAILED'])
-  outcome: 'SUCCESSFUL' | 'FAILED';
 }

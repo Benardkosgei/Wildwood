@@ -1,20 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState } from "react";
+import { useActionState, useEffect } from "react";
 import { loginAction, type AuthActionState } from "@/app/actions/customer-auth";
 import { PasswordInput } from "@/components/auth/password-input";
+import { toast } from "@/lib/swal";
 
 const initialState: AuthActionState = { status: "idle" };
 
-export function LoginForm({
-  nextPath,
-  loggedOut = false,
-}: {
-  nextPath: string;
-  loggedOut?: boolean;
-}) {
+export function LoginForm({ nextPath, loggedOut = false }: { nextPath: string; loggedOut?: boolean }) {
   const [state, formAction, pending] = useActionState(loginAction, initialState);
+
+  useEffect(() => {
+    if (state.status === "error" && state.message) {
+      void toast("error", "Sign in failed", state.message);
+    }
+  }, [state.status, state.message]);
 
   return (
     <form action={formAction} className="space-y-4">
@@ -23,12 +24,6 @@ export function LoginForm({
       {loggedOut && state.status !== "error" && (
         <p role="status" className="rounded-xl border border-[#c9ddca] bg-[#f0f7ef] px-4 py-3 text-sm text-[#315a43]">
           You have been signed out.
-        </p>
-      )}
-
-      {state.status === "error" && state.message && (
-        <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">
-          {state.message}
         </p>
       )}
 
@@ -47,43 +42,22 @@ export function LoginForm({
           }`}
         />
         {state.fieldErrors?.email && (
-          <span className="mt-1.5 block text-xs font-normal text-red-600">
-            {state.fieldErrors.email}
-          </span>
+          <span className="mt-1.5 block text-xs font-normal text-red-600">{state.fieldErrors.email}</span>
         )}
       </label>
 
       <div>
         <div className="flex items-center justify-between gap-2">
-          <label htmlFor="login-password" className="text-sm font-semibold text-[#354536]">
-            Password
-          </label>
-          <Link
-            href="/forgot-password"
-            className="text-xs font-semibold text-[#173f35] underline-offset-4 hover:underline"
-          >
-            Forgot password?
-          </Link>
+          <label htmlFor="login-password" className="text-sm font-semibold text-[#354536]">Password</label>
+          <Link href="/forgot-password" className="text-xs font-semibold text-[#173f35] underline-offset-4 hover:underline">Forgot password?</Link>
         </div>
-        <PasswordInput
-          id="login-password"
-          name="password"
-          autoComplete="current-password"
-          required
-          error={state.fieldErrors?.password}
-        />
+        <PasswordInput id="login-password" name="password" autoComplete="current-password" required error={state.fieldErrors?.password} />
         {state.fieldErrors?.password && (
-          <span className="mt-1.5 block text-xs font-normal text-red-600">
-            {state.fieldErrors.password}
-          </span>
+          <span className="mt-1.5 block text-xs font-normal text-red-600">{state.fieldErrors.password}</span>
         )}
       </div>
 
-      <button
-        type="submit"
-        disabled={pending}
-        className="mt-2 w-full rounded-full bg-[#173f35] px-6 py-3.5 text-sm font-bold text-white transition hover:bg-[#245b4d] disabled:cursor-wait disabled:opacity-70"
-      >
+      <button type="submit" disabled={pending} className="mt-2 w-full rounded-full bg-[#173f35] px-6 py-3.5 text-sm font-bold text-white transition hover:bg-[#245b4d] disabled:cursor-wait disabled:opacity-70">
         {pending ? "Signing in..." : "Sign in"}
       </button>
     </form>

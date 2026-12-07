@@ -20,11 +20,13 @@ export type PaymentStatusValue = (typeof paymentStatuses)[number];
 export class PaymentsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  findAll(query?: string, status?: string, channel?: string) {
+  findAll(query?: string, status?: string, channel?: string, take?: number, skip?: number) {
     if (status && !paymentStatuses.includes(status as PaymentStatusValue)) {
       throw new BadRequestException('Invalid payment status filter');
     }
     const term = query?.trim();
+    const limitedTake = Math.min(take ?? 50, 200);
+    const resolvedSkip = skip ?? 0;
     return this.prisma.payment.findMany({
       where: {
         ...(status ? { status: status as PaymentStatusValue } : {}),
@@ -61,6 +63,8 @@ export class PaymentsService {
         _count: { select: { attempts: true, webhooks: true, refunds: true } },
       },
       orderBy: { createdAt: 'desc' },
+      take: limitedTake,
+      skip: resolvedSkip,
     });
   }
 

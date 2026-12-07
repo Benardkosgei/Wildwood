@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { AlertCircle, Boxes, Eye, Package, Pencil, Tags, Trash2 } from "lucide-react";
+import { AlertCircle, Banknote, Boxes, Eye, Package, Pencil, ShoppingCart, Tags, Trash2 } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { API_V1 } from "@/lib/api";
+import { adminHeaders } from "@/lib/admin-api";
 import { DataTable } from "@/components/admin/data-table";
 import { RowActions } from "@/components/admin/row-actions";
 
@@ -24,21 +25,25 @@ type Product = {
 };
 
 type Category = { id: string; name: string; slug: string };
+type Order = { id: string; status: string; payableTotal: string };
 
 export default function AdminOverviewPage() {
   const router = useRouter();
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     Promise.all([
       fetch(`${API_V1}/products`).then((response) => response.json()),
       fetch(`${API_V1}/categories`).then((response) => response.json()),
+      fetch(`${API_V1}/orders`, { headers: adminHeaders(false) }).then((r) => r.json()),
     ])
-      .then(([productData, categoryData]) => {
+      .then(([productData, categoryData, orderData]) => {
         setProducts(Array.isArray(productData) ? productData : []);
         setCategories(Array.isArray(categoryData) ? categoryData : []);
+        setOrders(Array.isArray(orderData) ? orderData : []);
       })
       .finally(() => setLoading(false));
   }, []);
@@ -46,12 +51,22 @@ export default function AdminOverviewPage() {
   const activeProducts = products.filter((product) => product.status === "ACTIVE").length;
   const lowStock = products.filter((product) => product.status === "ACTIVE" && product.stockQuantity < 5).length;
   const quoteProducts = products.filter((product) => product.regularPrice === null).length;
+  const revenue = orders
+    .filter((order) => order.status !== "CANCELLED" && order.status !== "REFUNDED")
+    .reduce((sum, order) => sum + Number(order.payableTotal), 0);
 
   const metrics = [
     { label: "Active products", value: activeProducts, icon: Package, tone: "bg-[#e7efe3] text-[#173f35]" },
     { label: "Categories", value: categories.length, icon: Tags, tone: "bg-[#edf1e9] text-[#536154]" },
     { label: "Quote requested", value: quoteProducts, icon: AlertCircle, tone: "bg-[#fff2d7] text-[#8b6518]" },
     { label: "Low stock", value: lowStock, icon: Boxes, tone: "bg-[#fdebea] text-[#9a4b43]" },
+    { label: "Total orders", value: orders.length, icon: ShoppingCart, tone: "bg-[#edf1e9] text-[#536154]" },
+    {
+      label: "Revenue",
+      value: Intl.NumberFormat("en-KE", { style: "currency", currency: "KES", maximumFractionDigits: 0 }).format(revenue),
+      icon: Banknote,
+      tone: "bg-[#e7efe3] text-[#173f35]",
+    },
   ];
 
   const columns: ColumnDef<Product>[] = [
@@ -112,7 +127,7 @@ export default function AdminOverviewPage() {
         </div>
       </div>
 
-      <div className="mt-7 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="mt-7 grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
         {metrics.map((metric) => {
           const Icon = metric.icon;
           return (

@@ -12,9 +12,10 @@ import {
   CreateCheckoutDto,
   PaymentMethodValue,
   RetryPaymentDto,
-  SimulatePaymentDto,
 } from './dto/checkout.dto.js';
 import { PaymentProvidersService } from './payment-providers.service.js';
+import { CouponsService } from '../coupons/coupons.service.js';
+import { EmailService } from '../../common/email.service.js';
 
 type MpesaWebhookPayload = {
   Body?: {
@@ -49,6 +50,8 @@ export class CheckoutService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly providers: PaymentProvidersService,
+    private readonly couponsService: CouponsService,
+    private readonly emailService: EmailService,
   ) {}
 
   async getCheckoutMethods() {
@@ -136,7 +139,14 @@ export class CheckoutService {
 
     const currency = preparedItems[0]?.currency || defaultCurrency;
     const shippingTotal = this.computeShippingFee(subtotal);
-    const discountTotal = 0;
+    let discountTotal = 0;
+    if (dto.couponCode) {
+      const { discountAmount } = await this.couponsService.validateAndApplyCoupon(
+        dto.couponCode,
+        subtotal,
+      );
+      discountTotal = discountAmount;
+    }
     const taxTotal = 0;
     const payableTotal = this.roundCurrency(subtotal + shippingTotal + taxTotal - discountTotal);
 
@@ -171,6 +181,7 @@ export class CheckoutService {
           customerId,
           status: initialOrderStatus,
           currency,
+          couponCode: dto.couponCode ?? null,
           subtotal: String(subtotal),
           discountTotal: String(discountTotal),
           shippingTotal: String(shippingTotal),
@@ -271,12 +282,11 @@ export class CheckoutService {
                 mpesaPhone: allocation.mpesaPhone,
                 checkoutRequestId: stk.checkoutRequestId,
                 merchantRequestId: stk.merchantRequestId,
-                simulated: stk.simulated,
               },
               attempts: {
                 create: {
                   channel: 'MPESA',
-                  status: stk.simulated ? 'SIMULATED_STK_SENT' : 'STK_SENT',
+                  status: 'STK_SENT',
                   payload: {
                     checkoutRequestId: stk.checkoutRequestId,
                     merchantRequestId: stk.merchantRequestId,
@@ -287,7 +297,7 @@ export class CheckoutService {
           });
           nextActions.mpesa = {
             paymentId: payment.id,
-            simulated: stk.simulated,
+            simulated: false,
             message: stk.customerMessage,
           };
         } catch (error) {
@@ -328,12 +338,11 @@ export class CheckoutService {
               providerReference: session.sessionId,
               providerPayload: {
                 stripeSessionId: session.sessionId,
-                simulated: session.simulated,
               },
               attempts: {
                 create: {
                   channel: 'CARD',
-                  status: session.simulated ? 'SIMULATED_SESSION_CREATED' : 'SESSION_CREATED',
+                  status: 'SESSION_CREATED',
                   payload: { sessionId: session.sessionId },
                 },
               },
@@ -341,7 +350,7 @@ export class CheckoutService {
           });
           nextActions.card = {
             paymentId: payment.id,
-            simulated: session.simulated,
+            simulated: false,
             checkoutUrl: session.checkoutUrl,
           };
         } catch (error) {
@@ -374,11 +383,32 @@ export class CheckoutService {
     }
 
     const orderSummary = await this.buildOrderSummary(created.order.id);
+
+    if (customerEmail) {
+      const itemLines = created.order.items
+        .map((i) => `  - ${i.name} x${i.quantity}`)
+        .join('\n');
+      await this.emailService.sendMail({
+        to: customerEmail,
+        subject: `Your Wildwood order ${created.order.orderNumber}`,
+        text: [
+          `Thank you for your order!`,
+          ``,
+          `Order number: ${created.order.orderNumber}`,
+          `Total: ${created.order.payableTotal}`,
+          ``,
+          `Items:`,
+          itemLines,
+          ``,
+          `We will notify you as your order is processed.`,
+        ].join('\n'),
+      });
+    }
+
     return {
       order: orderSummary,
       orderViewToken,
       nextActions,
-      simulationMode: this.providers.isSimulationAllowed(),
     };
   }
 
@@ -390,7 +420,6 @@ export class CheckoutService {
     const order = await this.findAuthorizedOrder(orderNumber, orderToken, authenticatedUserId);
     return {
       order: await this.buildOrderSummary(order.id),
-      simulationMode: this.providers.isSimulationAllowed(),
     };
   }
 
@@ -436,7 +465,6 @@ export class CheckoutService {
 
     return {
       order: await this.buildOrderSummary(order.id),
-      simulationMode: this.providers.isSimulationAllowed(),
     };
   }
 
@@ -481,19 +509,17 @@ export class CheckoutService {
             mpesaPhone: normalizedPhone,
             checkoutRequestId: stk.checkoutRequestId,
             merchantRequestId: stk.merchantRequestId,
-            simulated: stk.simulated,
           },
           attempts: {
             create: {
               channel: 'MPESA',
-              status: stk.simulated ? 'SIMULATED_STK_RESENT' : 'STK_RESENT',
+              status: 'STK_RESENT',
               payload: { checkoutRequestId: stk.checkoutRequestId },
             },
           },
         },
       });
       return {
-        simulated: stk.simulated,
         message: stk.customerMessage,
         order: await this.buildOrderSummary(payment.orderId),
       };
@@ -514,85 +540,23 @@ export class CheckoutService {
         data: {
           status: 'PENDING',
           providerReference: session.sessionId,
-          providerPayload: { stripeSessionId: session.sessionId, simulated: session.simulated },
+          providerPayload: { stripeSessionId: session.sessionId },
           attempts: {
             create: {
               channel: 'CARD',
-              status: session.simulated ? 'SIMULATED_SESSION_CREATED' : 'SESSION_CREATED',
+              status: 'SESSION_CREATED',
               payload: { sessionId: session.sessionId },
             },
           },
         },
       });
       return {
-        simulated: session.simulated,
         checkoutUrl: session.checkoutUrl,
         order: await this.buildOrderSummary(payment.orderId),
       };
     }
 
     throw new BadRequestException('Pay on Delivery does not require online retry.');
-  }
-
-  async simulatePayment(paymentId: string, dto: SimulatePaymentDto, authenticatedUserId?: string) {
-    if (!this.providers.isSimulationAllowed()) {
-      throw new ForbiddenException('Payment simulation is disabled.');
-    }
-
-    const payment = await this.prisma.payment.findUnique({
-      where: { id: paymentId },
-      include: {
-        order: { include: { customer: { select: { userId: true } } } },
-      },
-    });
-    if (!payment) throw new NotFoundException('Payment not found.');
-    this.assertOrderAccess(payment.order, dto.orderToken, authenticatedUserId);
-
-    if (payment.channel === 'PAY_ON_DELIVERY') {
-      throw new BadRequestException('Pay on Delivery payments are confirmed upon delivery.');
-    }
-    if (payment.status === 'SUCCESSFUL') {
-      return {
-        order: await this.buildOrderSummary(payment.orderId),
-      };
-    }
-
-    await this.prisma.$transaction(async (tx) => {
-      await tx.payment.update({
-        where: { id: payment.id },
-        data: {
-          status: dto.outcome,
-          attempts: {
-            create: {
-              channel: payment.channel ?? 'UNKNOWN',
-              status: dto.outcome === 'SUCCESSFUL' ? 'SIMULATED_SUCCEEDED' : 'SIMULATED_FAILED',
-            },
-          },
-        },
-      });
-
-      await tx.paymentWebhookEvent.create({
-        data: {
-          paymentId: payment.id,
-          eventKey: `sim:${payment.id}:${Date.now()}:${randomBytes(3).toString('hex')}`,
-          signatureValid: true,
-          payload: { simulated: true, outcome: dto.outcome },
-          processedAt: new Date(),
-        },
-      });
-
-      if (dto.outcome === 'SUCCESSFUL') {
-        await this.reconcileOrderStatus(
-          tx,
-          payment.orderId,
-          `Simulated ${payment.channel} payment confirmed`,
-        );
-      }
-    });
-
-    return {
-      order: await this.buildOrderSummary(payment.orderId),
-    };
   }
 
   async handleMpesaWebhook(payload: MpesaWebhookPayload, callbackSecret?: string) {

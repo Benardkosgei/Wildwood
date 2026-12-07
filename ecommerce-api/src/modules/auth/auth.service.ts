@@ -376,9 +376,26 @@ export class AuthService {
         payableTotal: true,
         createdAt: true,
         _count: { select: { items: true } },
+        items: {
+          take: 3,
+          select: {
+            id: true,
+            name: true,
+            quantity: true,
+            product: {
+              select: {
+                images: {
+                  take: 1,
+                  orderBy: { sortOrder: 'asc' },
+                  select: { url: true, altText: true },
+                },
+              },
+            },
+          },
+        },
       },
       orderBy: { createdAt: 'desc' },
-      take: 25,
+      take: 50,
     });
   }
 
@@ -512,6 +529,7 @@ export class AuthService {
                 regularPrice: true,
                 salePrice: true,
                 images: { orderBy: { sortOrder: 'asc' }, take: 1, select: { url: true, altText: true } },
+                category: { select: { name: true, slug: true } },
               },
             },
           },
@@ -603,6 +621,66 @@ export class AuthService {
       data: { revokedAt: new Date() },
     });
     return { message: 'Password updated' };
+  }
+
+  async assignAdminRole(dto: { email: string; role: 'ADMIN' | 'STORE_MANAGER' | 'SUPER_ADMIN' }) {
+    const normalizedEmail = dto.email.trim().toLowerCase();
+    const user = await this.prisma.user.findUnique({
+      where: { email: normalizedEmail },
+      select: { id: true, email: true },
+    });
+    if (!user) throw new NotFoundException('User not found');
+
+    // Upsert the Role record
+    const role = await this.prisma.role.upsert({
+      where: { name: dto.role },
+      create: { name: dto.role },
+      update: {},
+      select: { id: true, name: true },
+    });
+
+    // Upsert the UserRole record
+    await this.prisma.userRole.upsert({
+      where: { userId_roleId: { userId: user.id, roleId: role.id } },
+      create: { userId: user.id, roleId: role.id },
+      update: {},
+    });
+
+    return this.prisma.user.findUnique({
+      where: { id: user.id },
+      select: {
+        id: true,
+        email: true,
+        status: true,
+        roles: {
+          include: { role: { select: { id: true, name: true } } },
+        },
+      },
+    });
+  }
+
+  listAdminUsers() {
+    return this.prisma.user.findMany({
+      where: {
+        roles: {
+          some: {
+            role: { name: { in: ['SUPER_ADMIN', 'ADMIN', 'STORE_MANAGER'] } },
+          },
+        },
+        deletedAt: null,
+      },
+      select: {
+        id: true,
+        email: true,
+        status: true,
+        createdAt: true,
+        profile: { select: { firstName: true, lastName: true } },
+        roles: {
+          include: { role: { select: { id: true, name: true } } },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
   }
 
   private async issueSessionTokens(user: UserWithProfile) {

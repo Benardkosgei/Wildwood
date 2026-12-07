@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { orderStatuses, UpdateOrderDto, type OrderStatusValue } from './dto/update-order.dto.js';
+import { EmailService } from '../../common/email.service.js';
 
 const allowedTransitions: Record<OrderStatusValue, OrderStatusValue[]> = {
   PENDING_PAYMENT: ['PAYMENT_CONFIRMED', 'CANCELLED'],
@@ -23,12 +24,17 @@ const allowedTransitions: Record<OrderStatusValue, OrderStatusValue[]> = {
 
 @Injectable()
 export class OrdersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly emailService: EmailService,
+  ) {}
 
-  findAll(query?: string, status?: OrderStatusValue) {
+  findAll(query?: string, status?: OrderStatusValue, take?: number, skip?: number) {
     if (status && !orderStatuses.includes(status)) {
       throw new BadRequestException('Invalid order status filter');
     }
+    const limitedTake = Math.min(take ?? 50, 200);
+    const resolvedSkip = skip ?? 0;
     return this.prisma.order.findMany({
       where: {
         ...(status ? { status } : {}),
@@ -49,6 +55,8 @@ export class OrdersService {
         _count: { select: { items: true } },
       },
       orderBy: { createdAt: 'desc' },
+      take: limitedTake,
+      skip: resolvedSkip,
     });
   }
 
@@ -94,7 +102,7 @@ export class OrdersService {
     const nextStatus = dto.status;
     if (!nextStatus) throw new BadRequestException('An order status is required');
 
-    return this.prisma.$transaction(async (transaction) => {
+    const updatedOrder = await this.prisma.$transaction(async (transaction) => {
       const current = await transaction.order.findUnique({
         where: { id },
         select: { id: true, status: true },
@@ -133,5 +141,27 @@ export class OrdersService {
         },
       });
     });
+
+    const notifyStatuses: OrderStatusValue[] = ['DELIVERED', 'SHIPPED', 'PAYMENT_CONFIRMED'];
+    if (notifyStatuses.includes(nextStatus)) {
+      const customerEmail = updatedOrder.customer?.user?.email ?? null;
+      if (customerEmail) {
+        const statusLabel = nextStatus.replaceAll('_', ' ').toLowerCase();
+        await this.emailService.sendMail({
+          to: customerEmail,
+          subject: `Wildwood order ${updatedOrder.orderNumber} — ${statusLabel}`,
+          text: [
+            `Hi ${updatedOrder.customer?.firstName ?? 'there'},`,
+            ``,
+            `Your order ${updatedOrder.orderNumber} has been updated.`,
+            `New status: ${statusLabel}`,
+            ``,
+            `Thank you for shopping with Wildwood.`,
+          ].join('\n'),
+        });
+      }
+    }
+
+    return updatedOrder;
   }
 }

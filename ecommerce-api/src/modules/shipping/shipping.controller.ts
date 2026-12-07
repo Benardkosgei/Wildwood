@@ -1,34 +1,36 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Patch,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { ShippingService } from './shipping.service.js';
-import { CreateShippingDto } from './dto/create-shipping.dto.js';
-import { UpdateShippingDto } from './dto/update-shipping.dto.js';
+import { UpdateShippingConfigDto } from './dto/shipping-zone.dto.js';
+import { AdminGuard } from '../store-settings/admin/admin.guard.js';
 
 @Controller('shipping')
 export class ShippingController {
   constructor(private readonly shippingService: ShippingService) {}
 
-  @Post()
-  create(@Body() createShippingDto: CreateShippingDto) {
-    return this.shippingService.create(createShippingDto);
+  @Get('config')
+  @UseGuards(AdminGuard)
+  getConfig() {
+    return this.shippingService.getShippingConfig();
   }
 
-  @Get()
-  findAll() {
-    return this.shippingService.findAll();
+  @Patch('config')
+  @UseGuards(AdminGuard)
+  updateConfig(@Body() dto: UpdateShippingConfigDto) {
+    return this.shippingService.updateShippingConfig(dto);
   }
 
-  @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.shippingService.findOne(+id);
-  }
-
-  @Patch(':id')
-  update(@Param('id') id: string, @Body() updateShippingDto: UpdateShippingDto) {
-    return this.shippingService.update(+id, updateShippingDto);
-  }
-
-  @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.shippingService.remove(+id);
+  @Get('calculate')
+  calculate(
+    @Query('county') county: string,
+    @Query('subtotal') subtotal: string,
+  ) {
+    return this.shippingService.calculateFee(county ?? '', Number(subtotal) || 0);
   }
 }

@@ -9,8 +9,16 @@ export class CustomersController {
   constructor(private readonly customersService: CustomersService) {}
 
   @Get()
-  findAll(@Query('q') query?: string) {
-    return this.customersService.findAll(query);
+  findAll(
+    @Query('q') query?: string,
+    @Query('take') take?: string,
+    @Query('skip') skip?: string,
+  ) {
+    return this.customersService.findAll(
+      query,
+      take !== undefined ? parseInt(take, 10) : undefined,
+      skip !== undefined ? parseInt(skip, 10) : undefined,
+    );
   }
 
   @Get(':id')

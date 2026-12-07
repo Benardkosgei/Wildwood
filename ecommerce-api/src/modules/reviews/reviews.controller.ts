@@ -1,34 +1,49 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { ReviewsService } from './reviews.service.js';
 import { CreateReviewDto } from './dto/create-review.dto.js';
-import { UpdateReviewDto } from './dto/update-review.dto.js';
+import { AuthGuard } from '../auth/auth.guard.js';
+import { AdminGuard } from '../store-settings/admin/admin.guard.js';
 
 @Controller('reviews')
 export class ReviewsController {
   constructor(private readonly reviewsService: ReviewsService) {}
 
-  @Post()
-  create(@Body() createReviewDto: CreateReviewDto) {
-    return this.reviewsService.create(createReviewDto);
+  @Get('product/:productId')
+  findAllForProduct(@Param('productId') productId: string) {
+    return this.reviewsService.findAllForProduct(productId);
   }
 
   @Get()
-  findAll() {
-    return this.reviewsService.findAll();
+  @UseGuards(AdminGuard)
+  findAllAdmin() {
+    return this.reviewsService.findAllAdmin();
   }
 
-  @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.reviewsService.findOne(+id);
+  @Post()
+  @UseGuards(AuthGuard)
+  create(@Req() request: { userId: string }, @Body() dto: CreateReviewDto) {
+    return this.reviewsService.create(request.userId, dto);
   }
 
-  @Patch(':id')
-  update(@Param('id') id: string, @Body() updateReviewDto: UpdateReviewDto) {
-    return this.reviewsService.update(+id, updateReviewDto);
+  @Patch(':id/approve')
+  @UseGuards(AdminGuard)
+  approve(@Param('id') id: string) {
+    return this.reviewsService.approveReview(id);
   }
 
   @Delete(':id')
+  @UseGuards(AdminGuard)
   remove(@Param('id') id: string) {
-    return this.reviewsService.remove(+id);
+    return this.reviewsService.removeReview(id);
   }
 }

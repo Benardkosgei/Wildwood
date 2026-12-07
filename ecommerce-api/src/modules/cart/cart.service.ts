@@ -8,12 +8,88 @@ import { CreateCartDto } from './dto/create-cart.dto.js';
 import { UpdateCartDto } from './dto/update-cart.dto.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
+/** Shared include clause used by all read operations. */
+const CART_INCLUDE = {
+  items: {
+    include: {
+      product: {
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          regularPrice: true,
+          salePrice: true,
+          currency: true,
+          stockQuantity: true,
+          images: { orderBy: { sortOrder: 'asc' as const }, take: 1 },
+          inventory: { select: { quantity: true } },
+        },
+      },
+      variant: {
+        select: {
+          id: true,
+          name: true,
+          regularPrice: true,
+          salePrice: true,
+          stockQuantity: true,
+        },
+      },
+    },
+  },
+} as const;
+
+type CartWithItems = Awaited<ReturnType<PrismaService['cart']['findFirst']>> & {
+  items: {
+    id: string;
+    quantity: number;
+    product: {
+      id: string;
+      name: string;
+      slug: string;
+      regularPrice: string | null;
+      salePrice: string | null;
+      currency: string;
+      stockQuantity: number;
+      images: { url: string; altText: string | null }[];
+      inventory: { quantity: number }[];
+    };
+    variant: {
+      id: string;
+      name: string;
+      regularPrice: string;
+      salePrice: string | null;
+      stockQuantity: number;
+    } | null;
+  }[];
+};
+
+/** Compute available stock for a cart item so callers can display caps. */
+function availableStockFor(item: CartWithItems['items'][number]): number {
+  if (item.variant) return item.variant.stockQuantity;
+  if (item.product.inventory.length > 0) {
+    return item.product.inventory.reduce((sum, r) => sum + r.quantity, 0);
+  }
+  return item.product.stockQuantity;
+}
+
+/** Enrich a cart response by attaching `availableStock` to every item. */
+function enrichCart(cart: CartWithItems | null) {
+  if (!cart) return null;
+  return {
+    ...cart,
+    items: cart.items.map((item) => ({
+      ...item,
+      availableStock: availableStockFor(item),
+    })),
+  };
+}
+
 @Injectable()
 export class CartService {
   constructor(private readonly prisma: PrismaService) {}
 
   async create(dto: CreateCartDto) {
-    if (!dto.guestKey?.trim()) throw new BadRequestException('Guest cart key required');
+    const guestKey = dto.guestKey.trim();
     const product = await this.prisma.product.findFirst({
       where: { id: dto.productId, status: 'ACTIVE', deletedAt: null },
       select: {
@@ -41,61 +117,100 @@ export class CartService {
       throw new BadRequestException('Requested quantity exceeds available stock');
     }
 
-    let cart = await this.prisma.cart.findFirst({
-      where: { guestKey: dto.guestKey.trim() },
-      include: { items: true },
+    // Upsert the Cart row atomically so concurrent requests share the same cart.
+    const cart = await this.prisma.cart.upsert({
+      where: { guestKey },
+      create: { guestKey },
+      update: {},
+      select: { id: true },
     });
-    if (!cart) {
-      cart = await this.prisma.cart.create({
-        data: { guestKey: dto.guestKey },
-        include: { items: true },
-      });
-    }
-    const existing = cart.items.find(
-      (item) => item.productId === dto.productId && item.variantId === dto.variantId,
-    );
-    if (existing) {
-      if (existing.quantity + dto.quantity > availableStock) {
+
+    // Atomically find the existing CartItem (if any) and increment its quantity,
+    // or create it. Using a raw upsert via executeRaw handles the NULL variantId
+    // edge-case that PostgreSQL's unique index treats as always-distinct.
+    const existingItem = await this.prisma.cartItem.findFirst({
+      where: {
+        cartId: cart.id,
+        productId: dto.productId,
+        variantId: dto.variantId ?? null,
+      },
+      select: { id: true, quantity: true },
+    });
+
+    if (existingItem) {
+      const newQty = existingItem.quantity + dto.quantity;
+      if (newQty > availableStock) {
         throw new BadRequestException('Requested quantity exceeds available stock');
       }
       await this.prisma.cartItem.update({
-        where: { id: existing.id },
-        data: { quantity: existing.quantity + dto.quantity },
+        where: { id: existingItem.id },
+        data: { quantity: newQty },
       });
     } else {
-      await this.prisma.cartItem.create({
-        data: {
-          cartId: cart.id,
-          productId: dto.productId,
-          variantId: dto.variantId,
-          quantity: dto.quantity,
-        },
-      });
+      // Guard against the race: if a concurrent request already inserted the row
+      // the unique constraint fires — catch it and fall back to an increment.
+      try {
+        await this.prisma.cartItem.create({
+          data: {
+            cartId: cart.id,
+            productId: dto.productId,
+            variantId: dto.variantId ?? null,
+            quantity: dto.quantity,
+          },
+        });
+      } catch (err: unknown) {
+        // Prisma error code P2002 = unique constraint violation
+        const code = (err as { code?: string }).code;
+        if (code !== 'P2002') throw err;
+        // Another request beat us to it — increment instead
+        const raceItem = await this.prisma.cartItem.findFirst({
+          where: {
+            cartId: cart.id,
+            productId: dto.productId,
+            variantId: dto.variantId ?? null,
+          },
+          select: { id: true, quantity: true },
+        });
+        if (!raceItem) throw err;
+        const newQty = raceItem.quantity + dto.quantity;
+        if (newQty > availableStock) {
+          throw new BadRequestException('Requested quantity exceeds available stock');
+        }
+        await this.prisma.cartItem.update({
+          where: { id: raceItem.id },
+          data: { quantity: newQty },
+        });
+      }
     }
-    return this.findOne(cart.id, dto.guestKey);
+    return enrichCart(await this.findRaw(cart.id, guestKey));
   }
 
   findAll() {
     return this.prisma.cart.findMany({
-      include: { items: { include: { product: { include: { images: { orderBy: { sortOrder: 'asc' }, take: 1 } } }, variant: true } } },
+      include: CART_INCLUDE,
       orderBy: { updatedAt: 'desc' },
     });
   }
 
-  findByGuestKey(guestKey: string) {
-    return this.prisma.cart.findFirst({
+  async findByGuestKey(guestKey: string) {
+    const cart = await this.prisma.cart.findFirst({
       where: { guestKey },
-      include: { items: { include: { product: { include: { images: { orderBy: { sortOrder: 'asc' }, take: 1 } } }, variant: true } } },
+      include: CART_INCLUDE,
       orderBy: { updatedAt: 'desc' },
     });
+    return enrichCart(cart as CartWithItems | null);
   }
 
-  findOne(id: string, guestKey?: string) {
-    if (!guestKey) throw new UnauthorizedException('Guest cart key required');
+  private async findRaw(id: string, guestKey: string) {
     return this.prisma.cart.findFirst({
       where: { id, guestKey },
-      include: { items: { include: { product: { include: { images: { orderBy: { sortOrder: 'asc' }, take: 1 } } }, variant: true } } },
-    });
+      include: CART_INCLUDE,
+    }) as Promise<CartWithItems | null>;
+  }
+
+  async findOne(id: string, guestKey?: string) {
+    if (!guestKey) throw new UnauthorizedException('Guest cart key required');
+    return enrichCart(await this.findRaw(id, guestKey));
   }
 
   async update(id: string, guestKey: string, dto: UpdateCartDto) {

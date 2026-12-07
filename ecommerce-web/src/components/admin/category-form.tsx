@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { API_V1 } from "@/lib/api";
 import { adminHeaders } from "@/lib/admin-api";
+import { toast } from "@/lib/swal";
 
 export function CategoryForm({ categoryId }: { categoryId?: string }) {
   const router = useRouter();
@@ -12,7 +13,6 @@ export function CategoryForm({ categoryId }: { categoryId?: string }) {
   const [slug, setSlug] = useState("");
   const [loading, setLoading] = useState(Boolean(categoryId));
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     if (!categoryId) return;
@@ -30,7 +30,7 @@ export function CategoryForm({ categoryId }: { categoryId?: string }) {
         }
       })
       .catch((error: unknown) => {
-        if (active) setNotice(error instanceof Error ? error.message : "Could not load category.");
+        if (active) void toast("error", "Could not load category", error instanceof Error ? error.message : undefined);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -43,7 +43,6 @@ export function CategoryForm({ categoryId }: { categoryId?: string }) {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    setNotice("");
     try {
       const response = await fetch(categoryId ? `${API_V1}/categories/${categoryId}` : `${API_V1}/categories`, {
         method: categoryId ? "PATCH" : "POST",
@@ -56,7 +55,7 @@ export function CategoryForm({ categoryId }: { categoryId?: string }) {
       }
       router.push(categoryId ? `/admin/categories/${categoryId}` : "/admin/categories");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : `Could not ${categoryId ? "update" : "create"} category.`);
+      void toast("error", categoryId ? "Could not update" : "Could not create", error instanceof Error ? error.message : undefined);
     } finally {
       setBusy(false);
     }
@@ -92,7 +91,6 @@ export function CategoryForm({ categoryId }: { categoryId?: string }) {
               className="mt-2 w-full rounded-xl border border-[#dfe4dc] px-4 py-3 outline-none focus:border-[#173f35]"
             />
           </label>
-          {notice && <p role="alert" className="mt-5 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{notice}</p>}
           <div className="mt-6 flex justify-end gap-2">
             <Link
               href={categoryId ? `/admin/categories/${categoryId}` : "/admin/categories"}

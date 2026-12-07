@@ -14,6 +14,7 @@ import {
 import { AuthGuard } from './auth.guard.js';
 import { CreateCustomerAddressDto, CreateSavedItemDto, CustomerSupportDto, UpdateCustomerAddressDto, UpdateSupportTicketDto } from './dto/customer-account.dto.js';
 import { AdminGuard } from '../store-settings/admin/admin.guard.js';
+import { AssignAdminRoleDto } from './dto/admin-user.dto.js';
 
 @Controller('auth')
 @UseGuards(ThrottlerGuard)
@@ -100,6 +101,18 @@ export class AuthController {
   @UseGuards(AdminGuard)
   updateSupportTicket(@Param('id') id: string, @Body() dto: UpdateSupportTicketDto) {
     return this.authService.updateSupportTicket(id, dto);
+  }
+
+  @Post('admin/users')
+  @UseGuards(AdminGuard)
+  assignAdminRole(@Body() dto: AssignAdminRoleDto) {
+    return this.authService.assignAdminRole(dto as { email: string; role: 'ADMIN' | 'STORE_MANAGER' | 'SUPER_ADMIN' });
+  }
+
+  @Get('admin/users')
+  @UseGuards(AdminGuard)
+  listAdminUsers() {
+    return this.authService.listAdminUsers();
   }
 
   @Get('addresses')

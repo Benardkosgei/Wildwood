@@ -12,6 +12,7 @@ describe('ProductsService descriptions and specifications', () => {
       create: ReturnType<typeof vi.fn>;
       update: ReturnType<typeof vi.fn>;
       findFirst: ReturnType<typeof vi.fn>;
+      findUnique: ReturnType<typeof vi.fn>;
     };
     productImage: {
       count: ReturnType<typeof vi.fn>;
@@ -30,6 +31,7 @@ describe('ProductsService descriptions and specifications', () => {
         create: vi.fn().mockResolvedValue({ id: 'product-1' }),
         update: vi.fn().mockResolvedValue({ id: 'product-1' }),
         findFirst: vi.fn().mockResolvedValue({ id: 'product-1' }),
+        findUnique: vi.fn().mockResolvedValue(null),
       },
       productImage: {
         count: vi.fn().mockResolvedValue(0),

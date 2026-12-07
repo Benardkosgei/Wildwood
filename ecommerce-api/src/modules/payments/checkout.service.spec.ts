@@ -73,7 +73,12 @@ describe('PaymentProvidersService & CheckoutService', () => {
         findUnique: vi.fn().mockResolvedValue({ value: 'KES' }),
       },
     };
-    const service = new CheckoutService(prisma as unknown as PrismaService, providers);
+    const service = new CheckoutService(
+      prisma as unknown as PrismaService,
+      providers,
+      { validateAndApplyCoupon: vi.fn() } as any,
+      { sendMail: vi.fn() } as any,
+    );
 
     await expect(
       service.createCheckout({
@@ -165,7 +170,12 @@ describe('PaymentProvidersService & CheckoutService', () => {
       },
     };
 
-    const service = new CheckoutService(prisma as unknown as PrismaService, providers);
+    const service = new CheckoutService(
+      prisma as unknown as PrismaService,
+      providers,
+      { validateAndApplyCoupon: vi.fn() } as any,
+      { sendMail: vi.fn() } as any,
+    );
     const result = await service.createCheckout({
       guestKey: 'guest-1',
       shippingAddress: {
@@ -183,15 +193,20 @@ describe('PaymentProvidersService & CheckoutService', () => {
     });
 
     expect(createdPayments).toHaveLength(3);
-    expect(result.nextActions.mpesa?.simulated).toBe(true);
-    expect(result.nextActions.card?.simulated).toBe(true);
+    expect(result.nextActions.mpesa?.message).toBeTruthy();
+    expect(result.nextActions.card?.checkoutUrl).toBeNull();
     expect(result.nextActions.payOnDelivery?.amount).toBe(1000);
     expect(result.orderViewToken).toMatch(/^[a-f0-9]{64}$/);
   });
 
   it('rejects M-Pesa webhook when callback secret does not match', async () => {
     vi.stubEnv('MPESA_CALLBACK_SECRET', 'expected-secret');
-    const service = new CheckoutService({} as unknown as PrismaService, providers);
+    const service = new CheckoutService(
+      {} as unknown as PrismaService,
+      providers,
+      { validateAndApplyCoupon: vi.fn() } as any,
+      { sendMail: vi.fn() } as any,
+    );
 
     await expect(
       service.handleMpesaWebhook(
@@ -226,7 +241,12 @@ describe('PaymentProvidersService & CheckoutService', () => {
       },
       $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
     };
-    const service = new CheckoutService(prisma as unknown as PrismaService, providers);
+    const service = new CheckoutService(
+      prisma as unknown as PrismaService,
+      providers,
+      { validateAndApplyCoupon: vi.fn() } as any,
+      { sendMail: vi.fn() } as any,
+    );
 
     const response = await service.handleMpesaWebhook({
       Body: {

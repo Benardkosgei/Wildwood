@@ -1,5 +1,29 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+
+/* ── Add-to-cart button animations ───────────────────────────────────── */
+@keyframes atc-fill {
+  from { width: 0% }
+  to   { width: 100% }
+}
+@keyframes atc-pop-in {
+  0%   { transform: scale(0) rotate(-45deg); opacity: 0 }
+  60%  { transform: scale(1.25) rotate(6deg); opacity: 1 }
+  80%  { transform: scale(0.9) rotate(-3deg) }
+  100% { transform: scale(1) rotate(0deg); opacity: 1 }
+}
+@keyframes atc-label-up {
+  from { opacity: 1; transform: translateY(0) }
+  to   { opacity: 0; transform: translateY(-8px) }
+}
+@keyframes atc-label-down {
+  from { opacity: 0; transform: translateY(8px) }
+  to   { opacity: 1; transform: translateY(0) }
+}
+.atc-fill      { animation: atc-fill      1800ms cubic-bezier(0.4,0,0.2,1) forwards }
+.atc-pop-in    { animation: atc-pop-in    320ms  cubic-bezier(0.34,1.56,0.64,1) 200ms both }
+.atc-label-up  { animation: atc-label-up  180ms  ease-in  forwards }
+.atc-label-down{ animation: atc-label-down 180ms ease-out forwards }
 @import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));

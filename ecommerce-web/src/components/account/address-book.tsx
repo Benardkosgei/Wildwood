@@ -1,15 +1,22 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { removeCustomerAddressAction, saveCustomerAddressAction } from "@/app/actions/customer-account";
 import type { CustomerAddress } from "@/lib/auth-dal";
 import type { AuthActionState } from "@/app/actions/customer-auth";
+import { toast } from "@/lib/swal";
 
 const initialState: AuthActionState = { status: "idle" };
 const inputClass = "mt-1.5 w-full rounded-xl border border-[#cfd7cb] bg-white px-3.5 py-2.5 text-sm font-normal outline-none focus:border-[#173f35]";
 
 function AddressForm({ address, onCancel }: { address?: CustomerAddress; onCancel?: () => void }) {
   const [state, action, pending] = useActionState(saveCustomerAddressAction, initialState);
+
+  useEffect(() => {
+    if (state.status === "success") void toast("success", "Address saved");
+    if (state.status === "error")   void toast("error",   "Could not save address", state.message);
+  }, [state.status, state.message]);
+
   return (
     <form action={action} className="space-y-4">
       {address && <input type="hidden" name="id" value={address.id} />}
@@ -53,7 +60,6 @@ function AddressForm({ address, onCancel }: { address?: CustomerAddress; onCance
         <input name="isDefault" type="checkbox" defaultChecked={address?.isDefault ?? false} className="h-4 w-4 accent-[#173f35]" />
         Set as default address
       </label>
-      {state.message && <p role={state.status === "error" ? "alert" : "status"} className={`rounded-xl px-4 py-3 text-sm ${state.status === "error" ? "bg-red-50 text-red-700" : "bg-[#edf1e9] text-[#315a43]"}`}>{state.message}</p>}
       <div className="flex justify-end gap-2">
         {onCancel && <button type="button" onClick={onCancel} className="rounded-full border border-[#cfd7cb] px-4 py-2.5 text-sm font-bold">Cancel</button>}
         <button type="submit" disabled={pending} className="rounded-full bg-[#173f35] px-5 py-2.5 text-sm font-bold text-white disabled:opacity-60">{pending ? "Saving…" : address ? "Save changes" : "Save address"}</button>
@@ -64,7 +70,20 @@ function AddressForm({ address, onCancel }: { address?: CustomerAddress; onCance
 
 function RemoveAddressButton({ id }: { id: string }) {
   const [state, action, pending] = useActionState(removeCustomerAddressAction, initialState);
-  return <form action={action} className="flex items-center gap-3"><input type="hidden" name="id" value={id} /><button type="submit" disabled={pending} className="text-sm font-bold text-[#9a4b43] underline underline-offset-2 disabled:opacity-60">{pending ? "Removing…" : "Remove"}</button>{state.message && <span role={state.status === "error" ? "alert" : "status"} className="text-xs text-[#718071]">{state.message}</span>}</form>;
+
+  useEffect(() => {
+    if (state.status === "success") void toast("success", "Address removed");
+    if (state.status === "error")   void toast("error",   "Could not remove", state.message);
+  }, [state.status, state.message]);
+
+  return (
+    <form action={action}>
+      <input type="hidden" name="id" value={id} />
+      <button type="submit" disabled={pending} className="text-sm font-bold text-[#9a4b43] underline underline-offset-2 disabled:opacity-60">
+        {pending ? "Removing…" : "Remove"}
+      </button>
+    </form>
+  );
 }
 
 export function AddressBook({ addresses }: { addresses: CustomerAddress[] }) {
@@ -73,7 +92,7 @@ export function AddressBook({ addresses }: { addresses: CustomerAddress[] }) {
   return (
     <div className="space-y-4">
       {addresses.map((address) => (
-        <article key={address.id} className="rounded-2xl border border-[#dfe4dc] bg-white p-5">
+        <article key={address.id} className="rounded border border-[#dfe4dc] bg-white p-5">
           {editing === address.id ? <AddressForm address={address} onCancel={() => setEditing(null)} /> : (
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
               <div>

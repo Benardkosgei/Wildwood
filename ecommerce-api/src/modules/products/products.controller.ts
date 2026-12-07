@@ -45,6 +45,12 @@ export class ProductsController {
     return this.productsService.findBySlug(slug);
   }
 
+  @Get('admin/all')
+  @UseGuards(AdminGuard)
+  findAllAdmin(@Query('q') query?: string, @Query('status') status?: string) {
+    return this.productsService.findAllAdmin(query, status);
+  }
+
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.productsService.findOne(id);

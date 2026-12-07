@@ -114,6 +114,30 @@ export class ProductsService {
     });
   }
 
+  findAllAdmin(query?: string, status?: string) {
+    return this.prisma.product.findMany({
+      where: {
+        deletedAt: null,
+        ...(status ? { status: status as any } : {}),
+        ...(query
+          ? {
+              OR: [
+                { name: { contains: query, mode: 'insensitive' } },
+                { sku: { contains: query, mode: 'insensitive' } },
+              ],
+            }
+          : {}),
+      },
+      include: {
+        category: true,
+        brand: true,
+        images: { orderBy: { sortOrder: 'asc' }, take: 1 },
+        inventory: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
   findOne(id: string) {
     return this.prisma.product.findFirst({
       where: { id, deletedAt: null, status: 'ACTIVE' },

@@ -53,6 +53,8 @@ describe('PaymentsService', () => {
         _count: { select: { attempts: true, webhooks: true, refunds: true } },
       },
       orderBy: { createdAt: 'desc' },
+      take: 50,
+      skip: 0,
     });
   });
 

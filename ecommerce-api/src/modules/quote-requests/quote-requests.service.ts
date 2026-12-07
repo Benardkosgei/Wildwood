@@ -5,15 +5,18 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import nodemailer from 'nodemailer';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { CreateQuoteRequestDto } from './dto/create-quote-request.dto.js';
+import { EmailService } from '../../common/email.service.js';
 
 @Injectable()
 export class QuoteRequestsService {
   private readonly logger = new Logger(QuoteRequestsService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly emailService: EmailService,
+  ) {}
 
   async create(dto: CreateQuoteRequestDto) {
     const product = await this.prisma.product.findFirst({
@@ -25,77 +28,73 @@ export class QuoteRequestsService {
       throw new BadRequestException('Enter your name to request a quote.');
     }
 
+    const customerName = dto.customerName.trim().replace(/[\r\n]+/g, ' ');
+    const productName = product.name.replace(/[\r\n]+/g, ' ').trim();
+
+    // Persist the quote request as an audit log entry so it's never lost.
+    await this.prisma.auditLog.create({
+      data: {
+        action: 'QUOTE_REQUEST',
+        entityType: 'Product',
+        entityId: dto.productId,
+        metadata: {
+          productName,
+          productSku: product.sku,
+          customerName,
+          customerEmail: dto.customerEmail.trim(),
+          customerPhone: dto.customerPhone?.trim() ?? null,
+          quantity: dto.quantity,
+          message: dto.message?.trim() ?? null,
+        },
+      },
+    });
+
+    // Attempt email delivery — but don't fail the request if SMTP is not configured.
     const contactEmail = await this.prisma.storeSetting.findUnique({
       where: { key: 'contactEmail' },
       select: { value: true },
     });
-    if (!contactEmail?.value.trim()) {
-      throw new ServiceUnavailableException('The store contact email is not configured yet.');
-    }
 
-    const host = process.env.SMTP_HOST?.trim();
-    const port = Number(process.env.SMTP_PORT);
-    const secureValue = process.env.SMTP_SECURE?.trim().toLowerCase();
-    const user = process.env.SMTP_USER?.trim();
-    const password = process.env.SMTP_PASSWORD;
-    const from = process.env.SMTP_FROM?.trim();
-    if (
-      !host ||
-      !Number.isInteger(port) ||
-      port < 1 ||
-      port > 65535 ||
-      !['true', 'false'].includes(secureValue ?? '') ||
-      !user ||
-      !password ||
-      !from
-    ) {
-      throw new ServiceUnavailableException(
-        'Quote email delivery is not configured yet. Please contact the store on WhatsApp.',
+    if (contactEmail?.value?.trim()) {
+      if (!this.emailService.isConfigured()) {
+        this.logger.warn(
+          `Quote request from ${customerName} (${dto.customerEmail}) for ${productName} — SMTP not configured, email not sent. Request is logged.`,
+        );
+      } else {
+        await this.emailService.sendMail({
+          to: contactEmail.value,
+          subject: `Quote request: ${productName}`,
+          text: [
+            'A new quote request was received.',
+            '',
+            `Product: ${productName}`,
+            `SKU: ${product.sku}`,
+            `Product page: /products/${product.slug}`,
+            `Quantity: ${dto.quantity}`,
+            `Customer: ${customerName}`,
+            `Email: ${dto.customerEmail.trim()}`,
+            `Phone: ${dto.customerPhone?.trim() || 'Not provided'}`,
+            '',
+            'Additional details:',
+            dto.message?.trim() || 'None provided',
+          ].join('\n'),
+        });
+      }
+    } else {
+      this.logger.warn(
+        `Quote request from ${customerName} for ${productName} received but store contactEmail is not set. Request is logged.`,
       );
     }
 
-    const transport = nodemailer.createTransport({
-      host,
-      port,
-      secure: secureValue === 'true',
-      auth: { user, pass: password },
+    return { message: 'Your quote request has been received.' };
+  }
+
+  /** Admin: list all quote requests from the audit log. */
+  findAll() {
+    return this.prisma.auditLog.findMany({
+      where: { action: 'QUOTE_REQUEST', entityType: 'Product' },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
     });
-    const customerName = dto.customerName.trim().replace(/[\r\n]+/g, ' ');
-    const productName = product.name.replace(/[\r\n]+/g, ' ').trim();
-
-    try {
-      await transport.sendMail({
-        from,
-        to: contactEmail.value,
-        replyTo: { name: customerName, address: dto.customerEmail.trim() },
-        subject: `Quote request: ${productName}`,
-        text: [
-          'A new quote request was received.',
-          '',
-          `Product: ${productName}`,
-          `SKU: ${product.sku}`,
-          `Product page: /products/${product.slug}`,
-          `Quantity: ${dto.quantity}`,
-          `Customer: ${customerName}`,
-          `Email: ${dto.customerEmail.trim()}`,
-          `Phone: ${dto.customerPhone?.trim() || 'Not provided'}`,
-          '',
-          'Additional details:',
-          dto.message?.trim() || 'None provided',
-        ].join('\n'),
-      });
-    } catch (error) {
-      this.logger.error(
-        'Could not deliver a quote request email.',
-        error instanceof Error ? error.stack : undefined,
-      );
-      throw new ServiceUnavailableException(
-        'We could not send your quote request. Please try WhatsApp or try again later.',
-      );
-    } finally {
-      transport.close();
-    }
-
-    return { message: 'Your quote request has been sent to the store.' };
   }
 }

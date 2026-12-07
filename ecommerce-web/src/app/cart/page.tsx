@@ -4,11 +4,13 @@ import Image from "next/image";
 import Link from "next/link";
 import { Minus, Plus, ShoppingBag, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import Swal from "sweetalert2";
 import { API_V1, mediaUrl } from "@/lib/api";
 
 type CartItem = {
   id: string;
   quantity: number;
+  availableStock: number;
   product: {
     id: string;
     name: string;
@@ -41,11 +43,22 @@ function formatMoney(amount: number, currency = "KES") {
   }).format(amount);
 }
 
+/** Shared SweetAlert2 theme that matches the Wildwood brand colours. */
+const swalTheme = {
+  confirmButtonColor: "#173f35",
+  cancelButtonColor: "#6b7280",
+  customClass: {
+    popup: "rounded-2xl font-sans text-[#172117]",
+    confirmButton: "rounded-full px-6 py-2.5 text-sm font-bold",
+    cancelButton: "rounded-full px-6 py-2.5 text-sm font-bold",
+    denyButton: "rounded-full px-6 py-2.5 text-sm font-bold",
+  },
+};
+
 export default function CartPage() {
   const [items, setItems] = useState<CartItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState("");
 
   useEffect(() => {
     const guestKey = window.localStorage.getItem("wildwood_guest_cart");
@@ -54,9 +67,16 @@ export default function CartPage() {
       return;
     }
     fetch(`${API_V1}/cart?guestKey=${encodeURIComponent(guestKey)}`, { cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((cart) => setItems(cart?.items ?? []))
-      .catch(() => setError("Could not load your cart right now."))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((cart) => setItems((cart as { items?: CartItem[] } | null)?.items ?? []))
+      .catch(() =>
+        void Swal.fire({
+          ...swalTheme,
+          icon: "error",
+          title: "Oops!",
+          text: "Could not load your cart right now. Please refresh the page.",
+        }),
+      )
       .finally(() => setLoading(false));
   }, []);
 
@@ -64,7 +84,6 @@ export default function CartPage() {
     const guestKey = window.localStorage.getItem("wildwood_guest_cart");
     if (!guestKey || nextQuantity < 1) return;
     setBusyId(itemId);
-    setError("");
     try {
       const response = await fetch(
         `${API_V1}/cart/${encodeURIComponent(itemId)}?guestKey=${encodeURIComponent(guestKey)}`,
@@ -76,39 +95,105 @@ export default function CartPage() {
       );
       if (!response.ok) {
         const body = (await response.json()) as { message?: string | string[] };
-        const msg = Array.isArray(body.message) ? body.message.join(", ") : body.message;
-        throw new Error(msg || "Could not update quantity.");
+        const msg = Array.isArray(body.message)
+          ? body.message.join(", ")
+          : (body.message ?? "Could not update quantity.");
+        throw new Error(msg);
       }
       setItems((current) =>
-        current.map((item) => (item.id === itemId ? { ...item, quantity: nextQuantity } : item)),
+        current.map((item) =>
+          item.id === itemId ? { ...item, quantity: nextQuantity } : item,
+        ),
       );
+      void Swal.fire({
+        ...swalTheme,
+        icon: "success",
+        // title: "Cart updated",
+        text: "Cart successfully updated.",
+        timer: 1800,
+        showConfirmButton: false,
+        toast: true,
+        position: "top-end",
+      });
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not update quantity.");
+      void Swal.fire({
+        ...swalTheme,
+        icon: "error",
+        title: "Could not update",
+        text: reason instanceof Error ? reason.message : "Could not update quantity.",
+      });
     } finally {
       setBusyId(null);
     }
   }
 
-  async function removeItem(itemId: string) {
+  async function confirmRemove(item: CartItem) {
+    const result = await Swal.fire({
+      ...swalTheme,
+      title: "Remove item?",
+      html: `Do you really want to remove item from your cart?`,
+      icon: "warning",
+      showConfirmButton: true,
+      showDenyButton: true,
+      showCancelButton: false,
+      confirmButtonText: "Remove item",
+      denyButtonText: "Save for later",
+      denyButtonColor: "#a16207",
+      reverseButtons: true,
+    });
+
+    if (result.isConfirmed) {
+      await removeItem(item.id, item.product.name);
+    } else if (result.isDenied) {
+      // "Save for later" — dismiss silently for now (wishlist integration is a future step)
+      void Swal.fire({
+        ...swalTheme,
+        icon: "info",
+        title: "Saved for later",
+        // text: `${item.product.name} has been kept in your cart. Sign in to save items to your wishlist.`,
+        timer: 2500,
+        showConfirmButton: false,
+        toast: true,
+        position: "top-end",
+      });
+    }
+  }
+
+  async function removeItem(itemId: string, productName: string) {
     const guestKey = window.localStorage.getItem("wildwood_guest_cart");
     if (!guestKey) return;
     setBusyId(itemId);
-    setError("");
     try {
       const response = await fetch(
         `${API_V1}/cart/${encodeURIComponent(itemId)}?guestKey=${encodeURIComponent(guestKey)}`,
         { method: "DELETE" },
       );
       if (!response.ok) throw new Error("Could not remove item.");
-      setItems((current) => current.filter((item) => item.id !== itemId));
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not remove item.");
+      setItems((current) => current.filter((i) => i.id !== itemId));
+      window.dispatchEvent(new Event("wildwood-cart-updated"));
+      void Swal.fire({
+        ...swalTheme,
+        icon: "success",
+        // title: "Item removed",
+        text: `Product was removed from cart`,
+        timer: 2000,
+        showConfirmButton: false,
+        toast: true,
+        position: "top-end",
+      });
+    } catch {
+      void Swal.fire({
+        ...swalTheme,
+        icon: "error",
+        title: "Could not remove",
+        text: "Something went wrong. Please try again.",
+      });
     } finally {
       setBusyId(null);
     }
   }
 
-  const currency = items[0]?.product.currency || "KES";
+  const currency = items[0]?.product.currency ?? "KES";
   const subtotal = items.reduce((sum, item) => sum + itemUnitPrice(item) * item.quantity, 0);
 
   return (
@@ -116,23 +201,20 @@ export default function CartPage() {
       <div className="mx-auto max-w-[1180px]">
         <h1 className="mt-6 text-4xl font-bold tracking-tight">Shopping cart</h1>
 
-        {error && (
-          <p role="alert" className="mt-5 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">
-            {error}
-          </p>
-        )}
-
         {loading ? (
           <p className="mt-6 text-[#718071]">Loading cart...</p>
         ) : items.length === 0 ? (
-          <div className="mt-6 rounded-[24px] border border-dashed border-[#ccd4c8] bg-white p-8 text-center">
-            <ShoppingBag size={30} className="mx-auto text-[#718071]" aria-hidden="true" />
-            <p className="mt-3 text-sm text-[#718071]">Your cart is empty.</p>
+          <div className="mt-6 rounded-[24px] border border-dashed border-[#ccd4c8] bg-white p-10 text-center">
+            <ShoppingBag size={36} className="mx-auto text-[#718071]" aria-hidden="true" />
+            <p className="mt-3 text-base font-semibold text-[#718071]">Your cart is empty.</p>
+            <p className="mt-1 text-sm text-[#9aaa9a]">
+              Looks like you haven&apos;t added anything yet.
+            </p>
             <Link
               href="/shop"
-              className="mt-5 inline-block rounded-full bg-[#173f35] px-6 py-3 text-sm font-bold text-white transition hover:bg-[#245b4d]"
+              className="mt-6 inline-block rounded-full bg-[#173f35] px-8 py-3 text-sm font-bold text-white transition hover:bg-[#245b4d]"
             >
-              Browse products
+              Start Shopping
             </Link>
           </div>
         ) : (
@@ -145,11 +227,11 @@ export default function CartPage() {
                 return (
                   <article
                     key={item.id}
-                    className="flex flex-col gap-4 rounded-[22px] border border-[#dfe4dc] bg-white p-4 sm:flex-row sm:items-center sm:p-5"
+                    className="flex flex-col gap-4 rounded-2xl border border-[#dfe4dc] bg-white p-4 sm:flex-row sm:items-center sm:p-5"
                   >
                     <Link
                       href={`/products/${encodeURIComponent(item.product.slug)}`}
-                      className="relative h-24 w-24 shrink-0 overflow-hidden rounded-2xl bg-[#edf1e9]"
+                      className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-[#edf1e9]"
                     >
                       {image ? (
                         <Image
@@ -178,7 +260,7 @@ export default function CartPage() {
                         <p className="mt-0.5 text-xs text-[#718071]">{item.variant.name}</p>
                       )}
                       <p className="mt-1 text-sm font-semibold text-[#173f35]">
-                        {formatMoney(unitPrice, item.product.currency || currency)} each
+                        {formatMoney(unitPrice, item.product.currency ?? currency)} each
                       </p>
                     </div>
 
@@ -193,10 +275,12 @@ export default function CartPage() {
                         >
                           <Minus size={14} aria-hidden="true" />
                         </button>
-                        <span className="min-w-8 text-center text-sm font-bold">{item.quantity}</span>
+                        <span className="min-w-8 text-center text-sm font-bold">
+                          {item.quantity}
+                        </span>
                         <button
                           type="button"
-                          disabled={isBusy}
+                          disabled={isBusy || item.quantity >= item.availableStock}
                           onClick={() => void updateQuantity(item.id, item.quantity + 1)}
                           aria-label={`Increase quantity of ${item.product.name}`}
                           className="grid h-8 w-8 place-items-center rounded-full text-[#173f35] transition hover:bg-white disabled:opacity-40"
@@ -206,13 +290,16 @@ export default function CartPage() {
                       </div>
 
                       <p className="min-w-24 text-right text-sm font-bold text-[#173f35]">
-                        {formatMoney(unitPrice * item.quantity, item.product.currency || currency)}
+                        {formatMoney(
+                          unitPrice * item.quantity,
+                          item.product.currency ?? currency,
+                        )}
                       </p>
 
                       <button
                         type="button"
                         disabled={isBusy}
-                        onClick={() => void removeItem(item.id)}
+                        onClick={() => void confirmRemove(item)}
                         aria-label={`Remove ${item.product.name} from cart`}
                         className="grid h-9 w-9 place-items-center rounded-full text-[#9a3e36] transition hover:bg-red-50 disabled:opacity-40"
                       >
@@ -228,7 +315,9 @@ export default function CartPage() {
               <h2 className="text-lg font-bold">Order summary</h2>
               <dl className="mt-4 space-y-3 border-b border-[#edf0ea] pb-4 text-sm">
                 <div className="flex justify-between">
-                  <dt className="text-[#647064]">Items ({items.reduce((sum, i) => sum + i.quantity, 0)})</dt>
+                  <dt className="text-[#647064]">
+                    Items ({items.reduce((sum, i) => sum + i.quantity, 0)})
+                  </dt>
                   <dd className="font-semibold">{formatMoney(subtotal, currency)}</dd>
                 </div>
                 <div className="flex justify-between">

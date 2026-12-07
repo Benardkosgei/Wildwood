@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { API_URL, API_V1 } from "@/lib/api";
 import { adminHeaders, notifyStoreSettingsUpdated } from "@/lib/admin-api";
+import { toast as swalToast } from "@/lib/swal";
 
 type SocialLinks = {
   facebookUrl: string;
@@ -39,10 +40,7 @@ export default function BrandingSettingsPage() {
   });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
   const [socialBusy, setSocialBusy] = useState(false);
-  const [socialNotice, setSocialNotice] = useState("");
-  const [socialError, setSocialError] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -67,7 +65,7 @@ export default function BrandingSettingsPage() {
         }
       })
       .catch((error: unknown) => {
-        if (active) setNotice(error instanceof Error ? error.message : "Could not load branding settings.");
+        if (active) void swalToast("error", "Could not load branding settings", error instanceof Error ? error.message : undefined);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -87,8 +85,6 @@ export default function BrandingSettingsPage() {
       youtubeUrl: settings.youtubeUrl.trim(),
     };
     setSocialBusy(true);
-    setSocialNotice("");
-    setSocialError(false);
     try {
       const response = await fetch(`${API_V1}/store-settings/admin/settings`, {
         method: "PATCH",
@@ -101,10 +97,9 @@ export default function BrandingSettingsPage() {
       }
       setSettings((current) => ({ ...current, ...socialLinks }));
       notifyStoreSettingsUpdated();
-      setSocialNotice("Social media links saved.");
+      void swalToast("success", "Social links saved", "Social media links updated.");
     } catch (error) {
-      setSocialError(true);
-      setSocialNotice(error instanceof Error ? error.message : "Could not save social media links.");
+      void swalToast("error", "Could not save links", error instanceof Error ? error.message : undefined);
     } finally {
       setSocialBusy(false);
     }
@@ -115,20 +110,10 @@ export default function BrandingSettingsPage() {
     const form = event.currentTarget;
     const body = new FormData(form);
     const file = body.get("file");
-    if (!(file instanceof File) || !file.name) {
-      setNotice("Choose a logo image first.");
-      return;
-    }
-    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
-      setNotice("Logo must be a PNG, JPEG, or WebP image.");
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      setNotice("Logo must be 5 MB or smaller.");
-      return;
-    }
+    if (!(file instanceof File) || !file.name) { void swalToast("error", "No file selected", "Choose a logo image first."); return; }
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) { void swalToast("error", "Invalid file type", "Logo must be a PNG, JPEG, or WebP image."); return; }
+    if (file.size > 5 * 1024 * 1024) { void swalToast("error", "File too large", "Logo must be 5 MB or smaller."); return; }
     setBusy(true);
-    setNotice("");
     try {
       const response = await fetch(`${API_V1}/store-settings/admin/logo`, {
         method: "POST",
@@ -143,9 +128,9 @@ export default function BrandingSettingsPage() {
       setSettings((current) => ({ ...current, logoUrl }));
       notifyStoreSettingsUpdated();
       form.reset();
-      setNotice("Store logo uploaded.");
+      void swalToast("success", "Logo uploaded", "Store logo has been updated.");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Could not upload logo.");
+      void swalToast("error", "Upload failed", error instanceof Error ? error.message : "Could not upload logo.");
     } finally {
       setBusy(false);
     }
@@ -153,19 +138,15 @@ export default function BrandingSettingsPage() {
 
   async function removeLogo() {
     setBusy(true);
-    setNotice("");
     try {
-      const response = await fetch(`${API_V1}/store-settings/admin/logo`, {
-        method: "DELETE",
-        headers: adminHeaders(false),
-      });
+      const response = await fetch(`${API_V1}/store-settings/admin/logo`, { method: "DELETE", headers: adminHeaders(false) });
       const data = await response.json() as { logoUrl?: string | null; message?: string | string[] };
       if (!response.ok) throw new Error(Array.isArray(data.message) ? data.message.join(", ") : data.message ?? "Could not remove logo.");
       setSettings((current) => ({ ...current, logoUrl: "" }));
       notifyStoreSettingsUpdated();
-      setNotice("Store logo removed.");
+      void swalToast("success", "Logo removed");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Could not remove logo.");
+      void swalToast("error", "Could not remove logo", error instanceof Error ? error.message : undefined);
     } finally {
       setBusy(false);
     }
@@ -176,20 +157,10 @@ export default function BrandingSettingsPage() {
     const form = event.currentTarget;
     const body = new FormData(form);
     const file = body.get("file");
-    if (!(file instanceof File) || !file.name) {
-      setNotice("Choose a favicon image first.");
-      return;
-    }
-    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
-      setNotice("Favicon must be a PNG, JPEG, or WebP image.");
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      setNotice("Favicon must be 5 MB or smaller.");
-      return;
-    }
+    if (!(file instanceof File) || !file.name) { void swalToast("error", "No file selected", "Choose a favicon image first."); return; }
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) { void swalToast("error", "Invalid file type", "Favicon must be a PNG, JPEG, or WebP image."); return; }
+    if (file.size > 5 * 1024 * 1024) { void swalToast("error", "File too large", "Favicon must be 5 MB or smaller."); return; }
     setBusy(true);
-    setNotice("");
     try {
       const response = await fetch(`${API_V1}/store-settings/admin/favicon`, {
         method: "POST",
@@ -203,9 +174,9 @@ export default function BrandingSettingsPage() {
       setSettings((current) => ({ ...current, faviconUrl: data.faviconUrl! }));
       notifyStoreSettingsUpdated(data.faviconUrl);
       form.reset();
-      setNotice("Favicon uploaded.");
+      void swalToast("success", "Favicon uploaded");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Could not upload favicon.");
+      void swalToast("error", "Upload failed", error instanceof Error ? error.message : "Could not upload favicon.");
     } finally {
       setBusy(false);
     }
@@ -213,19 +184,15 @@ export default function BrandingSettingsPage() {
 
   async function removeFavicon() {
     setBusy(true);
-    setNotice("");
     try {
-      const response = await fetch(`${API_V1}/store-settings/admin/favicon`, {
-        method: "DELETE",
-        headers: adminHeaders(false),
-      });
+      const response = await fetch(`${API_V1}/store-settings/admin/favicon`, { method: "DELETE", headers: adminHeaders(false) });
       const data = await response.json() as { message?: string | string[] };
       if (!response.ok) throw new Error(Array.isArray(data.message) ? data.message.join(", ") : data.message ?? "Could not remove favicon.");
       setSettings((current) => ({ ...current, faviconUrl: "" }));
       notifyStoreSettingsUpdated(null);
-      setNotice("Favicon removed.");
+      void swalToast("success", "Favicon removed");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Could not remove favicon.");
+      void swalToast("error", "Could not remove favicon", error instanceof Error ? error.message : undefined);
     } finally {
       setBusy(false);
     }
@@ -267,15 +234,8 @@ export default function BrandingSettingsPage() {
           <form onSubmit={upload} className="mt-6 border-t border-[#edf0ea] pt-5">
             <label className="block text-sm font-semibold">
               Logo file
-              <input
-                type="file"
-                name="file"
-                accept="image/png,image/jpeg,image/webp"
-                required
-                className="mt-2 block w-full rounded-xl border border-[#dfe4dc] bg-white px-4 py-3 text-sm file:mr-4 file:rounded-lg file:border-0 file:bg-[#edf1e9] file:px-3 file:py-2 file:font-bold"
-              />
+              <input type="file" name="file" accept="image/png,image/jpeg,image/webp" required className="mt-2 block w-full rounded-xl border border-[#dfe4dc] bg-white px-4 py-3 text-sm file:mr-4 file:rounded-lg file:border-0 file:bg-[#edf1e9] file:px-3 file:py-2 file:font-bold" />
             </label>
-            {notice && <p role="status" className="mt-5 rounded-xl bg-[#edf1e9] px-4 py-3 text-sm">{notice}</p>}
             <div className="mt-5 flex justify-end">
               <button type="submit" disabled={busy} className="rounded-xl bg-[#173f35] px-5 py-3 text-sm font-bold text-white disabled:opacity-60">
                 {busy ? "Uploading…" : "Upload logo"}
@@ -326,22 +286,8 @@ export default function BrandingSettingsPage() {
                   </label>
                 ))}
               </div>
-              {socialNotice && (
-                <p
-                  role={socialError ? "alert" : "status"}
-                  className={`mt-5 rounded-xl px-4 py-3 text-sm ${
-                    socialError ? "bg-red-50 text-red-700" : "bg-[#edf1e9] text-[#315a43]"
-                  }`}
-                >
-                  {socialNotice}
-                </p>
-              )}
               <div className="mt-5 flex justify-end">
-                <button
-                  type="submit"
-                  disabled={socialBusy}
-                  className="rounded-xl bg-[#173f35] px-5 py-3 text-sm font-bold text-white disabled:opacity-60"
-                >
+                <button type="submit" disabled={socialBusy} className="rounded-xl bg-[#173f35] px-5 py-3 text-sm font-bold text-white disabled:opacity-60">
                   {socialBusy ? "Saving links..." : "Save social links"}
                 </button>
               </div>

@@ -16,8 +16,16 @@ export class PaymentsController {
     @Query('q') query?: string,
     @Query('status') status?: string,
     @Query('channel') channel?: string,
+    @Query('take') take?: string,
+    @Query('skip') skip?: string,
   ) {
-    return this.paymentsService.findAll(query, status, channel);
+    return this.paymentsService.findAll(
+      query,
+      status,
+      channel,
+      take !== undefined ? parseInt(take, 10) : undefined,
+      skip !== undefined ? parseInt(skip, 10) : undefined,
+    );
   }
 
   @Get(':id')

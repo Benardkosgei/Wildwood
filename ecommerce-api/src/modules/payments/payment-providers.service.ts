@@ -4,17 +4,15 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export type MpesaStkPushResult = {
-  simulated: boolean;
   checkoutRequestId: string;
   merchantRequestId: string;
   customerMessage: string;
 };
 
 export type StripeCheckoutResult = {
-  simulated: boolean;
   sessionId: string;
   checkoutUrl: string | null;
 };
@@ -24,10 +22,7 @@ export class PaymentProvidersService {
   private readonly logger = new Logger(PaymentProvidersService.name);
 
   isSimulationAllowed() {
-    return (
-      process.env.NODE_ENV !== 'production' &&
-      process.env.PAYMENT_SIMULATION_MODE?.trim().toLowerCase() === 'true'
-    );
+    return false;
   }
 
   isPayOnDeliveryEnabled() {
@@ -49,7 +44,6 @@ export class PaymentProvidersService {
   }
 
   getMethodsSummary(currency: string) {
-    const simulation = this.isSimulationAllowed();
     const mpesaLive = this.isMpesaConfigured();
     const stripeLive = this.isStripeConfigured();
     const mpesaEnv = process.env.MPESA_ENV?.trim().toLowerCase() === 'production' ? 'live' : 'sandbox';
@@ -57,17 +51,17 @@ export class PaymentProvidersService {
     return {
       currency,
       allowMultipleMethods: true,
-      simulationMode: simulation,
+      simulationMode: false,
       methods: {
         MPESA: {
-          enabled: mpesaLive || simulation,
-          mode: mpesaLive ? mpesaEnv : 'simulated',
+          enabled: mpesaLive,
+          mode: mpesaLive ? mpesaEnv : 'unconfigured',
           label: 'M-Pesa (STK Push)',
         },
         CARD: {
-          enabled: stripeLive || simulation,
+          enabled: stripeLive,
           provider: 'stripe',
-          mode: stripeLive ? 'live' : 'simulated',
+          mode: stripeLive ? 'live' : 'unconfigured',
           label: 'Card (Visa / Mastercard)',
         },
         PAY_ON_DELIVERY: {
@@ -80,13 +74,22 @@ export class PaymentProvidersService {
   }
 
   normalizeMpesaPhone(rawPhone: string): string {
-    const digits = rawPhone.replace(/[\s\-()]/g, '').replace(/^\+/, '');
+    // Strip all whitespace, dashes, parentheses, dots, then leading +
+    const digits = rawPhone.replace(/[\s\-().]/g, '').replace(/^\+/, '');
     let normalized = digits;
+
+    // 07xxxxxxxx or 01xxxxxxxx  (10 digits, local format)
     if (/^0[17]\d{8}$/.test(digits)) {
       normalized = `254${digits.slice(1)}`;
+    // 7xxxxxxxx or 1xxxxxxxx  (9 digits, without leading 0)
     } else if (/^[17]\d{8}$/.test(digits)) {
       normalized = `254${digits}`;
+    // +2547xxxxxxxx or +2541xxxxxxxx already stripped of +, check for 2540... format too
+    } else if (/^2540[17]\d{8}$/.test(digits)) {
+      // e.g. 25407xxxxxxxx (13 digits) — drop the extra 0
+      normalized = `254${digits.slice(4)}`;
     }
+    // else: already in 254[17]xxxxxxxx format or invalid — fall through to validation
 
     if (!/^254[17]\d{8}$/.test(normalized)) {
       throw new BadRequestException(
@@ -106,18 +109,9 @@ export class PaymentProvidersService {
     const normalizedPhone = this.normalizeMpesaPhone(input.phoneNumber);
 
     if (!this.isMpesaConfigured()) {
-      if (!this.isSimulationAllowed()) {
-        throw new ServiceUnavailableException(
-          'M-Pesa is not configured yet. Choose another payment method.',
-        );
-      }
-      const suffix = randomBytes(6).toString('hex').toUpperCase();
-      return {
-        simulated: true,
-        checkoutRequestId: `SIM-WS-${suffix}`,
-        merchantRequestId: `SIM-MR-${suffix}`,
-        customerMessage: `Simulated STK Push queued for ${normalizedPhone}. Confirm payment below to complete your order.`,
-      };
+      throw new ServiceUnavailableException(
+        'M-Pesa payments are not configured. Please choose another payment method.',
+      );
     }
 
     const consumerKey = process.env.MPESA_CONSUMER_KEY!.trim();
@@ -188,7 +182,6 @@ export class PaymentProvidersService {
     }
 
     return {
-      simulated: false,
       checkoutRequestId: stkData.CheckoutRequestID,
       merchantRequestId: stkData.MerchantRequestID ?? '',
       customerMessage:
@@ -206,16 +199,9 @@ export class PaymentProvidersService {
     customerEmail?: string | null;
   }): Promise<StripeCheckoutResult> {
     if (!this.isStripeConfigured()) {
-      if (!this.isSimulationAllowed()) {
-        throw new ServiceUnavailableException(
-          'Card payments are not configured yet. Choose another payment method.',
-        );
-      }
-      return {
-        simulated: true,
-        sessionId: `cs_sim_${randomBytes(10).toString('hex')}`,
-        checkoutUrl: null,
-      };
+      throw new ServiceUnavailableException(
+        'Card payments are not configured. Please choose another payment method.',
+      );
     }
 
     const secretKey = process.env.STRIPE_SECRET_KEY!.trim();
@@ -276,7 +262,6 @@ export class PaymentProvidersService {
     }
 
     return {
-      simulated: false,
       sessionId: data.id,
       checkoutUrl: data.url,
     };

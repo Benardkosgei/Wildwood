@@ -90,6 +90,50 @@ export class CouponsService {
     return { id };
   }
 
+  async validateAndApplyCoupon(code: string, subtotal: number) {
+    const normalized = code.trim().toUpperCase();
+    const coupon = await this.prisma.coupon.findFirst({
+      where: { code: normalized },
+    });
+
+    if (!coupon) {
+      throw new BadRequestException('Coupon code is invalid.');
+    }
+
+    const now = new Date();
+    if (!coupon.isActive) {
+      throw new BadRequestException('This coupon is no longer active.');
+    }
+    if (coupon.startsAt && coupon.startsAt > now) {
+      throw new BadRequestException('This coupon is not yet valid.');
+    }
+    if (coupon.expiresAt && coupon.expiresAt < now) {
+      throw new BadRequestException('This coupon has expired.');
+    }
+
+    const minimumTotal = coupon.minimumTotal !== null ? Number(coupon.minimumTotal) : null;
+    if (minimumTotal !== null && subtotal < minimumTotal) {
+      throw new BadRequestException(
+        `A minimum order total of ${minimumTotal} is required to use this coupon.`,
+      );
+    }
+
+    const discountValue = Number(coupon.discountValue);
+    let discountAmount: number;
+
+    if (coupon.discountType === 'PERCENTAGE') {
+      discountAmount = Math.round(subtotal * (discountValue / 100) * 100) / 100;
+    } else {
+      // FIXED
+      discountAmount = discountValue;
+    }
+
+    // Cap at subtotal
+    discountAmount = Math.min(discountAmount, subtotal);
+
+    return { coupon, discountAmount };
+  }
+
   private validateDiscount(type: string, value: number) {
     if (!Number.isFinite(value) || value <= 0 || (type === 'PERCENTAGE' && value > 100)) {
       throw new BadRequestException('Percentage discounts must be between 0.01 and 100; fixed discounts must be greater than zero.');

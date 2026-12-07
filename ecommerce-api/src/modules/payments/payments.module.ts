@@ -7,9 +7,10 @@ import { CheckoutService } from './checkout.service.js';
 import { PaymentProvidersService } from './payment-providers.service.js';
 import { AuthModule } from '../auth/auth.module.js';
 import { AdminGuard } from '../store-settings/admin/admin.guard.js';
+import { CouponsModule } from '../coupons/coupons.module.js';
 
 @Module({
-  imports: [AuthModule],
+  imports: [AuthModule, CouponsModule],
   controllers: [PaymentsController, CheckoutController, PaymentsWebhookController],
   providers: [PaymentsService, CheckoutService, PaymentProvidersService, AdminGuard],
 })

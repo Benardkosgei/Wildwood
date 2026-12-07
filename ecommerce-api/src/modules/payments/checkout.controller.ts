@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { CheckoutService } from './checkout.service.js';
-import { CreateCheckoutDto, RetryPaymentDto, SimulatePaymentDto } from './dto/checkout.dto.js';
+import { CreateCheckoutDto, RetryPaymentDto } from './dto/checkout.dto.js';
 
 @Controller('checkout')
 export class CheckoutController {
@@ -53,16 +53,6 @@ export class CheckoutController {
   ) {
     const userId = await this.optionalUserId(request.headers.authorization);
     return this.checkoutService.retryPayment(paymentId, dto, userId);
-  }
-
-  @Post('payments/:paymentId/simulate')
-  async simulatePayment(
-    @Param('paymentId') paymentId: string,
-    @Body() dto: SimulatePaymentDto,
-    @Req() request: { headers: { authorization?: string } },
-  ) {
-    const userId = await this.optionalUserId(request.headers.authorization);
-    return this.checkoutService.simulatePayment(paymentId, dto, userId);
   }
 
   private async optionalUserId(authorization?: string): Promise<string | undefined> {

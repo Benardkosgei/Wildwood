@@ -21,8 +21,10 @@ function customerScope() {
 export class CustomersService {
   constructor(private readonly prisma: PrismaService) {}
 
-  findAll(query?: string) {
+  findAll(query?: string, take?: number, skip?: number) {
     const term = query?.trim();
+    const limitedTake = Math.min(take ?? 50, 200);
+    const resolvedSkip = skip ?? 0;
     return this.prisma.customerProfile.findMany({
       where: {
         ...customerScope(),
@@ -50,6 +52,8 @@ export class CustomersService {
         _count: { select: { orders: true } },
       },
       orderBy: { user: { createdAt: 'desc' } },
+      take: limitedTake,
+      skip: resolvedSkip,
     });
   }
 

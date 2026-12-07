@@ -31,6 +31,14 @@ export type CustomerOrder = {
   payableTotal: string;
   createdAt: string;
   _count: { items: number };
+  items?: {
+    id: string;
+    name: string;
+    quantity: number;
+    product: {
+      images?: { url: string; altText: string | null }[];
+    } | null;
+  }[];
 };
 
 export type CustomerSupportTicket = {
@@ -60,6 +68,7 @@ export type CustomerSavedItem = {
     regularPrice: string | null;
     salePrice: string | null;
     images: { url: string; altText: string | null }[];
+    category: { name: string; slug: string } | null;
   };
 };
 

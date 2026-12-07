@@ -1,5 +1,6 @@
 import { ProductCard } from "@/components/product-card";
 import { API_V1 } from "@/lib/api";
+import type { StoreCategory } from "@/components/category-carousel";
 
 type Product = {
   id: string;
@@ -13,25 +14,31 @@ type Product = {
 };
 
 type PageProps = {
-  searchParams: Promise<{ q?: string }>;
+  searchParams: Promise<{ q?: string; category?: string }>;
 };
 
 export default async function ShopPage({ searchParams }: PageProps) {
-  const { q } = await searchParams;
+  const { q, category } = await searchParams;
   const params = new URLSearchParams();
   if (q) params.set("q", q);
+  if (category) params.set("category", category);
 
-  const [productsResponse, settingsResponse] = await Promise.all([
+  const [productsResponse, settingsResponse, categoriesResponse] = await Promise.all([
     fetch(`${API_V1}/products${params.size ? `?${params}` : ""}`, {
       cache: "no-store",
     }),
     fetch(`${API_V1}/store-settings/public`, {
       cache: "no-store",
     }),
+    fetch(`${API_V1}/categories`, {
+      cache: "no-store",
+    }),
   ]);
 
   const products = (await productsResponse.json()) as Product[];
-  const settings = await settingsResponse.json() as { whatsappNumber: string | null; currency: string };
+  const settings = (await settingsResponse.json()) as { whatsappNumber: string | null; currency: string };
+  const categoriesData = await categoriesResponse.json();
+  const categories: StoreCategory[] = Array.isArray(categoriesData) ? categoriesData : [];
 
   function formatPrice(price: string, currency: string) {
     return new Intl.NumberFormat("en-KE", {
@@ -44,17 +51,45 @@ export default async function ShopPage({ searchParams }: PageProps) {
   return (
     <main className="bg-[#f7f8f4] px-5 py-8 text-[#172117]">
       <div className="mx-auto max-w-[1180px]">
-        <form className="mt-8 flex gap-3" action="/shop">
+        <div className="flex flex-wrap gap-2 mt-6">
+          <a
+            href="/shop"
+            className={`rounded-full border px-4 py-2 text-sm font-semibold ${
+              !category
+                ? "bg-[#173f35] text-white border-[#173f35]"
+                : "border-[#cfd7cb] text-[#526258] hover:border-[#173f35]"
+            }`}
+          >
+            All
+          </a>
+          {categories.map((cat) => (
+            <a
+              key={cat.id}
+              href={`/shop?category=${encodeURIComponent(cat.slug)}${q ? `&q=${encodeURIComponent(q)}` : ""}`}
+              className={`rounded-full border px-4 py-2 text-sm font-semibold ${
+                category === cat.slug
+                  ? "bg-[#173f35] text-white border-[#173f35]"
+                  : "border-[#cfd7cb] text-[#526258] hover:border-[#173f35]"
+              }`}
+            >
+              {cat.name}
+            </a>
+          ))}
+        </div>
+
+        <form className="mt-6 flex gap-3" action="/shop">
           <input
             name="q"
             defaultValue={q ?? ""}
             placeholder="Search outdoor products"
             className="flex-1 rounded-full border border-[#cfd7cb] bg-white px-5 py-3 text-sm outline-none focus:border-[#173f35]"
           />
+          {category && <input type="hidden" name="category" value={category} />}
           <button className="rounded-full bg-[#173f35] px-6 py-3 text-sm font-bold text-white">
             Search
           </button>
         </form>
+
         <h1 className="mt-10 text-4xl font-bold">{q ? `Results for "${q}"` : "Outdoor collection"}</h1>
         {products.length > 0 ? (
           <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -65,7 +100,13 @@ export default async function ShopPage({ searchParams }: PageProps) {
                 name={product.name}
                 slug={product.slug}
                 category={product.category?.name ?? "Outdoor collection"}
-                price={product.salePrice ? formatPrice(product.salePrice, product.currency || settings.currency) : product.regularPrice ? formatPrice(product.regularPrice, product.currency || settings.currency) : null}
+                price={
+                  product.salePrice
+                    ? formatPrice(product.salePrice, product.currency || settings.currency)
+                    : product.regularPrice
+                      ? formatPrice(product.regularPrice, product.currency || settings.currency)
+                      : null
+                }
                 image={product.images?.[0] ?? null}
                 whatsappNumber={settings.whatsappNumber}
               />

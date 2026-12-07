@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Eye, PackagePlus, Pencil, Trash2 } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { API_V1 } from "@/lib/api";
+import { adminHeaders } from "@/lib/admin-api";
 import { DataTable } from "@/components/admin/data-table";
 import { RowActions } from "@/components/admin/row-actions";
 
@@ -26,7 +27,7 @@ export default function ProductsAdminPage() {
 
   useEffect(() => {
     let active = true;
-    fetch(`${API_V1}/products`)
+    fetch(`${API_V1}/products/admin/all`, { headers: adminHeaders(false) })
       .then(async (response) => {
         if (!response.ok) throw new Error("Could not load products.");
         return response.json() as Promise<Product[]>;
@@ -61,11 +62,13 @@ export default function ProductsAdminPage() {
       {
         accessorKey: "status",
         header: "Status",
-        cell: (info) => (
-          <span className="rounded-full bg-[#edf1e9] px-2.5 py-1 text-xs font-bold">
-            {info.getValue<string>()}
-          </span>
-        ),
+        cell: (info) => {
+          const status = info.getValue<string>();
+          const colour = status === "ACTIVE" ? "bg-[#e7efe3] text-[#315a43]"
+            : status === "DRAFT" ? "bg-[#fff2d7] text-[#8b6518]"
+            : "bg-[#edf0ea] text-[#718071]";
+          return <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${colour}`}>{status}</span>;
+        },
       },
       {
         id: "actions",

@@ -9,8 +9,18 @@ export class OrdersController {
   constructor(private readonly ordersService: OrdersService) {}
 
   @Get()
-  findAll(@Query('q') query?: string, @Query('status') status?: OrderStatusValue) {
-    return this.ordersService.findAll(query, status);
+  findAll(
+    @Query('q') query?: string,
+    @Query('status') status?: OrderStatusValue,
+    @Query('take') take?: string,
+    @Query('skip') skip?: string,
+  ) {
+    return this.ordersService.findAll(
+      query,
+      status,
+      take !== undefined ? parseInt(take, 10) : undefined,
+      skip !== undefined ? parseInt(skip, 10) : undefined,
+    );
   }
 
   @Get(':id')
