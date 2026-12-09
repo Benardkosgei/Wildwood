@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  NotFoundException,
   Param,
   Patch,
   Post,
@@ -51,6 +52,14 @@ export class ProductsController {
     return this.productsService.findAllAdmin(query, status);
   }
 
+  @Get('admin/product/:id')
+  @UseGuards(AdminGuard)
+  async findOneAdmin(@Param('id') id: string) {
+    const product = await this.productsService.findOneAdmin(id);
+    if (!product) throw new NotFoundException('Product not found');
+    return product;
+  }
+
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.productsService.findOne(id);
@@ -92,6 +101,12 @@ export class ProductsController {
   @UseGuards(AdminGuard)
   removeImage(@Param('id') id: string, @Param('imageId') imageId: string) {
     return this.productsService.removeImage(id, imageId);
+  }
+
+  @Delete(':id/permanent')
+  @UseGuards(AdminGuard)
+  permanentDelete(@Param('id') id: string) {
+    return this.productsService.permanentDelete(id);
   }
 
   @Delete(':id')

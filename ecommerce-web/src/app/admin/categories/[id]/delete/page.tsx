@@ -1,10 +1,10 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { API_V1 } from "@/lib/api";
-import { adminHeaders } from "@/lib/admin-api";
+import { adminFetch } from "@/lib/admin-api";
 
 export default function DeleteCategoryPage() {
   const { id } = useParams<{ id: string }>();
@@ -16,7 +16,7 @@ export default function DeleteCategoryPage() {
 
   useEffect(() => {
     let active = true;
-    fetch(`${API_V1}/categories/${id}`)
+    adminFetch(`${API_V1}/categories/${id}`)
       .then(async (response) => {
         if (!response.ok) throw new Error("Could not load category.");
         return response.json() as Promise<{ name: string } | null>;
@@ -41,7 +41,7 @@ export default function DeleteCategoryPage() {
     setBusy(true);
     setNotice("");
     try {
-      const response = await fetch(`${API_V1}/categories/${id}`, { method: "DELETE", headers: adminHeaders(false) });
+      const response = await adminFetch(`${API_V1}/categories/${id}`, { method: "DELETE" });
       if (!response.ok) {
         const data = await response.json() as { message?: string | string[] };
         throw new Error(Array.isArray(data.message) ? data.message.join(", ") : data.message ?? "Could not delete category.");

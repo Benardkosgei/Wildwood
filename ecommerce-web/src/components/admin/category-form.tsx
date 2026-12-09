@@ -1,10 +1,10 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { API_V1 } from "@/lib/api";
-import { adminHeaders } from "@/lib/admin-api";
+import { adminFetch } from "@/lib/admin-api";
 import { toast } from "@/lib/swal";
 
 export function CategoryForm({ categoryId }: { categoryId?: string }) {
@@ -17,7 +17,7 @@ export function CategoryForm({ categoryId }: { categoryId?: string }) {
   useEffect(() => {
     if (!categoryId) return;
     let active = true;
-    fetch(`${API_V1}/categories/${categoryId}`)
+    adminFetch(`${API_V1}/categories/${categoryId}`)
       .then(async (response) => {
         if (!response.ok) throw new Error("Could not load category.");
         return response.json() as Promise<{ name: string; slug: string } | null>;
@@ -44,9 +44,9 @@ export function CategoryForm({ categoryId }: { categoryId?: string }) {
     event.preventDefault();
     setBusy(true);
     try {
-      const response = await fetch(categoryId ? `${API_V1}/categories/${categoryId}` : `${API_V1}/categories`, {
+      const response = await adminFetch(categoryId ? `${API_V1}/categories/${categoryId}` : `${API_V1}/categories`, {
         method: categoryId ? "PATCH" : "POST",
-        headers: adminHeaders(),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, slug }),
       });
       const data = await response.json() as { message?: string | string[] };

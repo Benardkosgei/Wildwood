@@ -1,8 +1,8 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useState, type FormEvent } from "react";
 import { API_URL, API_V1 } from "@/lib/api";
-import { adminHeaders, notifyStoreSettingsUpdated } from "@/lib/admin-api";
+import { adminFetch, notifyStoreSettingsUpdated } from "@/lib/admin-api";
 import { toast as swalToast } from "@/lib/swal";
 
 type SocialLinks = {
@@ -44,7 +44,7 @@ export default function BrandingSettingsPage() {
 
   useEffect(() => {
     let active = true;
-    fetch(`${API_V1}/store-settings/admin/settings`, { headers: adminHeaders(false) })
+    adminFetch(`${API_V1}/store-settings/admin/settings`)
       .then(async (response) => {
         const data = await response.json() as Partial<BrandingSettings> & { message?: string | string[] };
         if (!response.ok) throw new Error(Array.isArray(data.message) ? data.message.join(", ") : data.message ?? "Could not load branding settings.");
@@ -86,9 +86,9 @@ export default function BrandingSettingsPage() {
     };
     setSocialBusy(true);
     try {
-      const response = await fetch(`${API_V1}/store-settings/admin/settings`, {
+      const response = await adminFetch(`${API_V1}/store-settings/admin/settings`, {
         method: "PATCH",
-        headers: adminHeaders(),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(socialLinks),
       });
       const data = await response.json() as { message?: string | string[] };
@@ -115,9 +115,8 @@ export default function BrandingSettingsPage() {
     if (file.size > 5 * 1024 * 1024) { void swalToast("error", "File too large", "Logo must be 5 MB or smaller."); return; }
     setBusy(true);
     try {
-      const response = await fetch(`${API_V1}/store-settings/admin/logo`, {
+      const response = await adminFetch(`${API_V1}/store-settings/admin/logo`, {
         method: "POST",
-        headers: adminHeaders(false),
         body,
       });
       const data = await response.json() as { logoUrl?: string; message?: string | string[] };
@@ -139,7 +138,7 @@ export default function BrandingSettingsPage() {
   async function removeLogo() {
     setBusy(true);
     try {
-      const response = await fetch(`${API_V1}/store-settings/admin/logo`, { method: "DELETE", headers: adminHeaders(false) });
+      const response = await adminFetch(`${API_V1}/store-settings/admin/logo`, { method: "DELETE" });
       const data = await response.json() as { logoUrl?: string | null; message?: string | string[] };
       if (!response.ok) throw new Error(Array.isArray(data.message) ? data.message.join(", ") : data.message ?? "Could not remove logo.");
       setSettings((current) => ({ ...current, logoUrl: "" }));
@@ -162,9 +161,8 @@ export default function BrandingSettingsPage() {
     if (file.size > 5 * 1024 * 1024) { void swalToast("error", "File too large", "Favicon must be 5 MB or smaller."); return; }
     setBusy(true);
     try {
-      const response = await fetch(`${API_V1}/store-settings/admin/favicon`, {
+      const response = await adminFetch(`${API_V1}/store-settings/admin/favicon`, {
         method: "POST",
-        headers: adminHeaders(false),
         body,
       });
       const data = await response.json() as { faviconUrl?: string; message?: string | string[] };
@@ -185,7 +183,7 @@ export default function BrandingSettingsPage() {
   async function removeFavicon() {
     setBusy(true);
     try {
-      const response = await fetch(`${API_V1}/store-settings/admin/favicon`, { method: "DELETE", headers: adminHeaders(false) });
+      const response = await adminFetch(`${API_V1}/store-settings/admin/favicon`, { method: "DELETE" });
       const data = await response.json() as { message?: string | string[] };
       if (!response.ok) throw new Error(Array.isArray(data.message) ? data.message.join(", ") : data.message ?? "Could not remove favicon.");
       setSettings((current) => ({ ...current, faviconUrl: "" }));

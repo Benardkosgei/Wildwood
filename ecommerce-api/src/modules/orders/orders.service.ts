@@ -40,7 +40,25 @@ export class OrdersService {
         ...(status ? { status } : {}),
         ...(query?.trim()
           ? {
-              orderNumber: { contains: query.trim(), mode: 'insensitive' as const },
+              OR: [
+                { orderNumber: { contains: query.trim(), mode: 'insensitive' as const } },
+                {
+                  customer: {
+                    is: {
+                      OR: [
+                        { firstName: { contains: query.trim(), mode: 'insensitive' as const } },
+                        { lastName: { contains: query.trim(), mode: 'insensitive' as const } },
+                        { user: { is: { email: { contains: query.trim(), mode: 'insensitive' as const } } } },
+                      ],
+                    },
+                  },
+                },
+                {
+                  items: {
+                    some: { name: { contains: query.trim(), mode: 'insensitive' as const } },
+                  },
+                },
+              ],
             }
           : {}),
       },
@@ -50,6 +68,23 @@ export class OrdersService {
             firstName: true,
             lastName: true,
             user: { select: { email: true, phone: true } },
+          },
+        },
+        items: {
+          take: 3,
+          select: {
+            id: true,
+            name: true,
+            quantity: true,
+            product: {
+              select: {
+                images: {
+                  take: 1,
+                  orderBy: { sortOrder: 'asc' },
+                  select: { url: true, altText: true },
+                },
+              },
+            },
           },
         },
         _count: { select: { items: true } },
@@ -149,7 +184,7 @@ export class OrdersService {
         const statusLabel = nextStatus.replaceAll('_', ' ').toLowerCase();
         await this.emailService.sendMail({
           to: customerEmail,
-          subject: `Wildwood order ${updatedOrder.orderNumber} — ${statusLabel}`,
+          subject: `Wildwood order ${updatedOrder.orderNumber} - ${statusLabel}`,
           text: [
             `Hi ${updatedOrder.customer?.firstName ?? 'there'},`,
             ``,

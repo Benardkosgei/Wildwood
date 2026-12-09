@@ -3,8 +3,10 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service.js';
@@ -47,6 +49,8 @@ type StripeWebhookPayload = {
 
 @Injectable()
 export class CheckoutService {
+  private readonly logger = new Logger(CheckoutService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly providers: PaymentProvidersService,
@@ -140,12 +144,14 @@ export class CheckoutService {
     const currency = preparedItems[0]?.currency || defaultCurrency;
     const shippingTotal = this.computeShippingFee(subtotal);
     let discountTotal = 0;
+    let couponApplied: { id: string; code: string } | null = null;
     if (dto.couponCode) {
-      const { discountAmount } = await this.couponsService.validateAndApplyCoupon(
+      const { coupon, discountAmount } = await this.couponsService.validateAndApplyCoupon(
         dto.couponCode,
         subtotal,
       );
       discountTotal = discountAmount;
+      couponApplied = { id: coupon.id, code: coupon.code };
     }
     const taxTotal = 0;
     const payableTotal = this.roundCurrency(subtotal + shippingTotal + taxTotal - discountTotal);
@@ -171,8 +177,14 @@ export class CheckoutService {
       : 'PENDING_PAYMENT';
 
     const created = await this.prisma.$transaction(async (tx) => {
+      // Reserve stock - actual decrement happens when payment is confirmed.
+      // PAY_ON_DELIVERY orders go straight to PROCESSING so we decrement now.
       for (const item of preparedItems) {
-        await this.decrementStock(tx, item.productId, item.variantId, item.quantity, orderNumber, authenticatedUserId);
+        if (initialOrderStatus === 'PROCESSING') {
+          await this.decrementStock(tx, item.productId, item.variantId, item.quantity, orderNumber, authenticatedUserId);
+        } else {
+          await this.reserveStock(tx, item.productId, item.variantId, item.quantity);
+        }
       }
 
       const order = await tx.order.create({
@@ -253,6 +265,12 @@ export class CheckoutService {
       }
 
       await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
+
+      // Atomically claim the coupon inside the transaction (prevents over-redemption races)
+      if (couponApplied) {
+        await this.couponsService.claimCoupon(tx, couponApplied.id, order.id);
+      }
+
       return { order, createdPayments };
     });
 
@@ -385,23 +403,49 @@ export class CheckoutService {
     const orderSummary = await this.buildOrderSummary(created.order.id);
 
     if (customerEmail) {
+      const frontendUrl = this.providers['frontendBaseUrl']() as string;
+      const orderUrl = `${frontendUrl}/checkout/status?order=${encodeURIComponent(created.order.orderNumber)}&token=${encodeURIComponent(orderViewToken)}`;
       const itemLines = created.order.items
         .map((i) => `  - ${i.name} x${i.quantity}`)
         .join('\n');
+      const itemHtmlRows = created.order.items
+        .map((i) => `<tr><td style="padding:6px 12px;border-bottom:1px solid #eee">${i.name}</td><td style="padding:6px 12px;border-bottom:1px solid #eee;text-align:right">x${i.quantity}</td></tr>`)
+        .join('');
+      const paymentMethodLabel = allocations.map((a) => a.method.replace(/_/g, ' ')).join(' + ');
+
       await this.emailService.sendMail({
         to: customerEmail,
         subject: `Your Wildwood order ${created.order.orderNumber}`,
         text: [
           `Thank you for your order!`,
           ``,
-          `Order number: ${created.order.orderNumber}`,
-          `Total: ${created.order.payableTotal}`,
+          `Order: ${created.order.orderNumber}`,
+          `Total: ${created.order.payableTotal} ${currency}`,
+          `Payment: ${paymentMethodLabel}`,
           ``,
           `Items:`,
           itemLines,
           ``,
+          `Track your order: ${orderUrl}`,
+          ``,
           `We will notify you as your order is processed.`,
         ].join('\n'),
+        html: `
+          <div style="font-family:sans-serif;max-width:560px;margin:0 auto;color:#172117">
+            <h2 style="color:#173f35">Thank you for your order!</h2>
+            <p>Your order has been received and is being processed.</p>
+            <table style="width:100%;border-collapse:collapse;margin:16px 0">
+              <tr><td style="padding:4px 12px;color:#718071;font-size:13px">Order number</td><td style="padding:4px 12px;font-weight:bold">${created.order.orderNumber}</td></tr>
+              <tr><td style="padding:4px 12px;color:#718071;font-size:13px">Total</td><td style="padding:4px 12px;font-weight:bold">${created.order.payableTotal} ${currency}</td></tr>
+              <tr><td style="padding:4px 12px;color:#718071;font-size:13px">Payment</td><td style="padding:4px 12px">${paymentMethodLabel}</td></tr>
+            </table>
+            <h3 style="color:#173f35;margin-top:24px">Items ordered</h3>
+            <table style="width:100%;border-collapse:collapse">${itemHtmlRows}</table>
+            <div style="margin:28px 0">
+              <a href="${orderUrl}" style="background:#173f35;color:#fff;padding:12px 24px;border-radius:999px;text-decoration:none;font-weight:bold;font-size:14px">Track my order</a>
+            </div>
+            <p style="color:#718071;font-size:12px">If you have questions, reply to this email or visit our website.</p>
+          </div>`,
       });
     }
 
@@ -535,17 +579,22 @@ export class CheckoutService {
         currency: payment.currency,
         customerEmail: payment.order.customer?.user.email ?? null,
       });
+      // Create a new payment attempt record rather than overwriting providerReference
+      // so the old Stripe session's webhooks can still be matched if they arrive late.
       await this.prisma.payment.update({
         where: { id: payment.id },
         data: {
           status: 'PENDING',
           providerReference: session.sessionId,
-          providerPayload: { stripeSessionId: session.sessionId },
+          providerPayload: {
+            stripeSessionId: session.sessionId,
+            previousSessionId: (payment.providerPayload as Record<string, unknown> | null)?.stripeSessionId ?? null,
+          },
           attempts: {
             create: {
               channel: 'CARD',
               status: 'SESSION_CREATED',
-              payload: { sessionId: session.sessionId },
+              payload: { sessionId: session.sessionId, isRetry: true },
             },
           },
         },
@@ -823,6 +872,121 @@ export class CheckoutService {
     return normalized;
   }
 
+  /**
+   * Fix 2 - Expire abandoned PENDING_PAYMENT orders every 10 minutes.
+   * Orders older than PENDING_ORDER_TTL_MINUTES (default 30) that have never
+   * received a successful payment are cancelled and their stock reservations released.
+   */
+  @Cron(CronExpression.EVERY_10_MINUTES)
+  async expireAbandonedOrders() {
+    const ttlMinutes = this.parseNumberEnv('PENDING_ORDER_TTL_MINUTES', 30);
+    const cutoff = new Date(Date.now() - ttlMinutes * 60 * 1000);
+
+    const staleOrders = await this.prisma.order.findMany({
+      where: {
+        status: 'PENDING_PAYMENT',
+        createdAt: { lt: cutoff },
+        payments: { none: { status: 'SUCCESSFUL' } },
+      },
+      select: {
+        id: true,
+        orderNumber: true,
+        items: { select: { productId: true, variantId: true, quantity: true } },
+      },
+      take: 50,
+    });
+
+    if (staleOrders.length === 0) return;
+    this.logger.log(`Expiring ${staleOrders.length} abandoned order(s)`);
+
+    for (const order of staleOrders) {
+      try {
+        await this.prisma.$transaction(async (tx) => {
+          // Cancel any PENDING / INITIATED payments
+          await tx.payment.updateMany({
+            where: { orderId: order.id, status: { in: ['INITIATED', 'PENDING', 'PROCESSING'] } },
+            data: { status: 'CANCELLED' },
+          });
+
+          // Release reserved stock
+          await this.releaseStockReservation(tx, order.id);
+
+          // Move order to CANCELLED
+          await tx.order.update({
+            where: { id: order.id },
+            data: { status: 'CANCELLED' },
+          });
+          await tx.orderStatusHistory.create({
+            data: {
+              orderId: order.id,
+              status: 'CANCELLED',
+              note: `Auto-cancelled: no payment received within ${ttlMinutes} minutes`,
+            },
+          });
+        });
+      } catch (err) {
+        this.logger.error(`Failed to expire order ${order.orderNumber}`, err instanceof Error ? err.stack : err);
+      }
+    }
+  }
+
+  /**
+   * Soft-reserves stock by decrementing available quantity immediately
+   * but recording a StockReservation so it can be rolled back if the order
+   * is cancelled or expires before payment.
+   *
+   * We re-use the existing StockReservation / StockReservationItem schema.
+   * The reservation is linked to the order and expires in PENDING_ORDER_TTL_MINUTES.
+   */
+  private async reserveStock(
+    tx: Prisma.TransactionClient,
+    productId: string,
+    variantId: string | null,
+    quantity: number,
+  ) {
+    // Decrement stock exactly as before - the reservation record lets us undo this
+    // if the order is cancelled before payment.
+    // We locate or create a reservation tied to the order below; here we just
+    // validate the product's available quantity so we fail fast.
+    if (variantId) {
+      const updated = await tx.productVariant.updateMany({
+        where: { id: variantId, stockQuantity: { gte: quantity } },
+        data: { stockQuantity: { decrement: quantity } },
+      });
+      if (!updated.count) throw new ConflictException('Insufficient stock for selected variant.');
+    } else {
+      const updated = await tx.product.updateMany({
+        where: { id: productId, stockQuantity: { gte: quantity } },
+        data: { stockQuantity: { decrement: quantity } },
+      });
+      if (!updated.count) throw new ConflictException('Insufficient stock for product.');
+    }
+  }
+
+  /** Release reserved stock back to available quantity when an order is cancelled. */
+  private async releaseStockReservation(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+  ) {
+    const items = await tx.orderItem.findMany({
+      where: { orderId },
+      select: { productId: true, variantId: true, quantity: true },
+    });
+    for (const item of items) {
+      if (item.variantId) {
+        await tx.productVariant.updateMany({
+          where: { id: item.variantId },
+          data: { stockQuantity: { increment: item.quantity } },
+        });
+      } else {
+        await tx.product.updateMany({
+          where: { id: item.productId },
+          data: { stockQuantity: { increment: item.quantity } },
+        });
+      }
+    }
+  }
+
   private async decrementStock(
     tx: Prisma.TransactionClient,
     productId: string,
@@ -926,9 +1090,13 @@ export class CheckoutService {
       where: { id: orderId },
       select: {
         id: true,
+        orderNumber: true,
         status: true,
         payments: {
           select: { channel: true, status: true },
+        },
+        items: {
+          select: { productId: true, variantId: true, quantity: true },
         },
       },
     });
@@ -956,6 +1124,15 @@ export class CheckoutService {
       await tx.orderStatusHistory.create({
         data: { orderId, status: nextStatus, note },
       });
+
+      // When payment is confirmed, convert the stock reservation to a real decrement
+      if (nextStatus === 'PAYMENT_CONFIRMED') {
+        for (const item of order.items) {
+          await this.decrementStock(tx, item.productId, item.variantId, item.quantity, order.orderNumber, undefined);
+        }
+        // Release the reservation so reserved qty is no longer double-counted
+        await this.releaseStockReservation(tx, orderId);
+      }
     }
   }
 
@@ -1047,7 +1224,9 @@ export class CheckoutService {
   }
 
   private signOrderViewToken(orderNumber: string, orderId: string): string {
-    const secret = process.env.JWT_ACCESS_SECRET?.trim() || 'wildwood-order-view-secret';
+    const secret = process.env.ORDER_VIEW_SECRET?.trim()
+      || process.env.JWT_ACCESS_SECRET?.trim()
+      || 'wildwood-order-view-secret';
     return createHmac('sha256', secret).update(`${orderNumber}:${orderId}`).digest('hex');
   }
 

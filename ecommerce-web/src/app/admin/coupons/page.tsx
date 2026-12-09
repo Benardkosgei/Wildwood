@@ -1,8 +1,8 @@
-"use client";
+﻿"use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { API_V1 } from "@/lib/api";
-import { adminHeaders } from "@/lib/admin-api";
+import { adminFetch } from "@/lib/admin-api";
 
 type Coupon = {
   id: string;
@@ -60,7 +60,7 @@ export default function AdminCouponsPage() {
   const loadCoupons = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await fetch(`${API_V1}/coupons`, { headers: adminHeaders(false), cache: "no-store" });
+      const response = await adminFetch(`${API_V1}/coupons`, { cache: "no-store" });
       const data = await response.json() as Coupon[] | { message?: string | string[] };
       if (!response.ok || !Array.isArray(data)) throw new Error(apiError(data as { message?: string | string[] }, "Could not load coupons."));
       setCoupons(data);
@@ -108,9 +108,9 @@ export default function AdminCouponsPage() {
       expiresAt: form.expiresAt ? new Date(form.expiresAt).toISOString() : null,
     };
     try {
-      const response = await fetch(`${API_V1}/coupons${editingId ? `/${editingId}` : ""}`, {
+      const response = await adminFetch(`${API_V1}/coupons${editingId ? `/${editingId}` : ""}`, {
         method: editingId ? "PATCH" : "POST",
-        headers: adminHeaders(),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
       const data = await response.json() as { message?: string | string[] };
@@ -130,7 +130,7 @@ export default function AdminCouponsPage() {
     if (!window.confirm(`Delete coupon ${coupon.code}?`)) return;
     setBusy(true);
     try {
-      const response = await fetch(`${API_V1}/coupons/${coupon.id}`, { method: "DELETE", headers: adminHeaders(false) });
+      const response = await adminFetch(`${API_V1}/coupons/${coupon.id}`, { method: "DELETE" });
       const data = await response.json() as { message?: string | string[] };
       if (!response.ok) throw new Error(apiError(data, "Could not delete coupon."));
       setNotice("Coupon deleted.");

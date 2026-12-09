@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { addSavedItemAction, removeSavedItemAction, sendCustomerSupportAction } from "@/app/actions/customer-account";
 import type { AuthActionState } from "@/app/actions/customer-auth";
 import { toast } from "@/lib/swal";
@@ -51,18 +51,70 @@ export function RemoveSavedItemButton({ id }: { id: string }) {
   );
 }
 
+type SavedItemSummary = { product: { id: string } };
+
 export function SaveProductButton({ productId, icon = false }: { productId: string; icon?: boolean }) {
   const [state, action, pending] = useActionState(addSavedItemAction, initialState);
-  useEffect(() => { if (state.status === "success") window.dispatchEvent(new Event("wildwood-saved-items-updated")); }, [state.status, state.message]);
+  // null = still checking; false = not saved; true = already saved
+  const [alreadySaved, setAlreadySaved] = useState<boolean | null>(null);
+  const checked = useRef(false);
+
+  // Check on mount whether this product is already in the user's saved list.
+  // A 401 (not logged in) is silently treated as "not saved".
+  useEffect(() => {
+    if (checked.current) return;
+    checked.current = true;
+    void (async () => {
+      try {
+        const res = await fetch("/api/auth/saved-items", { cache: "no-store" });
+        if (!res.ok) { setAlreadySaved(false); return; }
+        const data = (await res.json()) as SavedItemSummary[];
+        setAlreadySaved(Array.isArray(data) && data.some((i) => i.product.id === productId));
+      } catch {
+        setAlreadySaved(false);
+      }
+    })();
+  }, [productId]);
+
+  // When a save action succeeds, mark as saved and notify other components.
+  useEffect(() => {
+    if (state.status === "success") {
+      setAlreadySaved(true);
+      window.dispatchEvent(new Event("wildwood-saved-items-updated"));
+      void toast("success", "Successfully added to wishlist");
+    }
+    if (state.status === "error") {
+      void toast("error", "Could not save", state.message);
+    }
+  }, [state.status, state.message]);
+
+  // If the item is removed elsewhere (e.g. saved-items page), re-check so the
+  // heart goes back to unfilled without requiring a full page reload.
+  useEffect(() => {
+    const handler = async () => {
+      try {
+        const res = await fetch("/api/auth/saved-items", { cache: "no-store" });
+        if (!res.ok) { setAlreadySaved(false); return; }
+        const data = (await res.json()) as SavedItemSummary[];
+        setAlreadySaved(Array.isArray(data) && data.some((i) => i.product.id === productId));
+      } catch {
+        setAlreadySaved(false);
+      }
+    };
+    window.addEventListener("wildwood-saved-items-updated", handler);
+    return () => window.removeEventListener("wildwood-saved-items-updated", handler);
+  }, [productId]);
+
+  const saved = alreadySaved === true || state.status === "success";
+  const checking = alreadySaved === null;
 
   if (icon) {
-    const saved = state.status === "success";
     return (
       <form action={action}>
         <input type="hidden" name="productId" value={productId} />
         <button
           type="submit"
-          disabled={pending || saved}
+          disabled={pending || saved || checking}
           aria-label={saved ? "Saved to wishlist" : "Save item to wishlist"}
           title={saved ? "Saved" : "Save for later"}
           className={[
@@ -70,7 +122,7 @@ export function SaveProductButton({ productId, icon = false }: { productId: stri
             saved
               ? "bg-white text-[#b94040] shadow"
               : "bg-white/80 text-[#536154] shadow hover:bg-white hover:text-[#b94040]",
-            pending ? "opacity-60 cursor-wait" : "",
+            pending || checking ? "opacity-60 cursor-wait" : "",
           ].join(" ")}
         >
           <svg
@@ -94,8 +146,18 @@ export function SaveProductButton({ productId, icon = false }: { productId: stri
   return (
     <form action={action} className="inline-flex flex-col items-start">
       <input type="hidden" name="productId" value={productId} />
-      <button type="submit" disabled={pending || state.status === "success"} className="rounded-full border border-[#cfd7cb] px-4 py-2 text-sm font-bold text-[#173f35] transition hover:bg-[#f2f5ee] disabled:opacity-60">{pending ? "Saving…" : state.status === "success" ? "Saved" : "Save item"}</button>
-      {state.message && <span role={state.status === "error" ? "alert" : "status"} className="mt-1 text-xs text-[#718071]">{state.message}</span>}
+      <button
+        type="submit"
+        disabled={pending || saved || checking}
+        className="rounded-full border border-[#cfd7cb] px-4 py-2 text-sm font-bold text-[#173f35] transition hover:bg-[#f2f5ee] disabled:opacity-60"
+      >
+        {pending ? "Saving…" : saved ? "Saved" : "Save item"}
+      </button>
+      {state.message && (
+        <span role={state.status === "error" ? "alert" : "status"} className="mt-1 text-xs text-[#718071]">
+          {state.message}
+        </span>
+      )}
     </form>
   );
 }

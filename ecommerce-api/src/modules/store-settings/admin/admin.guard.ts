@@ -26,10 +26,12 @@ export class AdminGuard implements CanActivate {
     }
 
     let subject: string;
+    let tokenIssuedAt: number | undefined;
     try {
-      const payload = await this.jwt.verifyAsync<{ sub?: string }>(token);
+      const payload = await this.jwt.verifyAsync<{ sub?: string; iat?: number; pwdv?: number }>(token);
       if (!payload.sub) throw new UnauthorizedException('Invalid access token');
       subject = payload.sub;
+      tokenIssuedAt = payload.pwdv ?? payload.iat;
     } catch {
       throw new UnauthorizedException('Invalid or expired access token');
     }
@@ -40,9 +42,21 @@ export class AdminGuard implements CanActivate {
         role: { name: { in: ['SUPER_ADMIN', 'ADMIN', 'STORE_MANAGER'] } },
         user: { status: 'ACTIVE', deletedAt: null },
       },
-      select: { userId: true },
+      select: {
+        userId: true,
+        user: { select: { passwordChangedAt: true } },
+      },
     });
     if (!adminRole) throw new ForbiddenException('Administrator access required');
+
+    // Reject tokens issued before a password change.
+    if (adminRole.user.passwordChangedAt && tokenIssuedAt !== undefined) {
+      const changedAtEpoch = Math.floor(adminRole.user.passwordChangedAt.getTime() / 1000);
+      if (tokenIssuedAt < changedAtEpoch) {
+        throw new UnauthorizedException('Your session has expired. Please sign in again.');
+      }
+    }
+
     request.adminUserId = subject;
     return true;
   }

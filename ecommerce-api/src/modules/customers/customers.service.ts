@@ -79,6 +79,24 @@ export class CustomersService {
             payableTotal: true,
             currency: true,
             createdAt: true,
+            _count: { select: { items: true } },
+            items: {
+              take: 3,
+              select: {
+                id: true,
+                name: true,
+                quantity: true,
+                product: {
+                  select: {
+                    images: {
+                      take: 1,
+                      orderBy: { sortOrder: 'asc' },
+                      select: { url: true, altText: true },
+                    },
+                  },
+                },
+              },
+            },
           },
           orderBy: { createdAt: 'desc' },
           take: 20,

@@ -5,9 +5,11 @@ import { JwtModule } from '@nestjs/jwt';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AdminGuard } from '../store-settings/admin/admin.guard.js';
 import { AuthGuard } from './auth.guard.js';
+import { GoogleStrategy } from './google.strategy.js';
 
 @Module({
   imports: [
+    ConfigModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
@@ -18,7 +20,7 @@ import { AuthGuard } from './auth.guard.js';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, AuthGuard, AdminGuard],
+  providers: [AuthService, AuthGuard, AdminGuard, GoogleStrategy],
   exports: [JwtModule, AuthGuard],
 })
 export class AuthModule {}

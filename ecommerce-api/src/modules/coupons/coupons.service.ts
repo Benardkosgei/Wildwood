@@ -4,6 +4,8 @@ import { PrismaService } from '../../prisma/prisma.service.js';
 import { CreateCouponDto } from './dto/create-coupon.dto.js';
 import { UpdateCouponDto } from './dto/update-coupon.dto.js';
 
+type TxClient = Prisma.TransactionClient;
+
 @Injectable()
 export class CouponsService {
   constructor(private readonly prisma: PrismaService) {}
@@ -90,6 +92,11 @@ export class CouponsService {
     return { id };
   }
 
+  /**
+   * Validates coupon eligibility and computes the discount amount.
+   * Does NOT enforce the usage limit — that is enforced atomically inside
+   * the checkout transaction by `claimCoupon` to prevent race conditions.
+   */
   async validateAndApplyCoupon(code: string, subtotal: number) {
     const normalized = code.trim().toUpperCase();
     const coupon = await this.prisma.coupon.findFirst({
@@ -111,6 +118,12 @@ export class CouponsService {
       throw new BadRequestException('This coupon has expired.');
     }
 
+    // Early rejection for already-exhausted coupons. The authoritative check
+    // is the atomic SQL in claimCoupon; this just saves a round-trip for most cases.
+    if (coupon.usageLimit !== null && coupon.timesUsed >= coupon.usageLimit) {
+      throw new BadRequestException('This coupon has reached its usage limit.');
+    }
+
     const minimumTotal = coupon.minimumTotal !== null ? Number(coupon.minimumTotal) : null;
     if (minimumTotal !== null && subtotal < minimumTotal) {
       throw new BadRequestException(
@@ -124,14 +137,32 @@ export class CouponsService {
     if (coupon.discountType === 'PERCENTAGE') {
       discountAmount = Math.round(subtotal * (discountValue / 100) * 100) / 100;
     } else {
-      // FIXED
       discountAmount = discountValue;
     }
 
-    // Cap at subtotal
     discountAmount = Math.min(discountAmount, subtotal);
 
     return { coupon, discountAmount };
+  }
+
+  /**
+   * Atomically increments `timesUsed` only when the usage limit has not yet
+   * been reached. Must be called inside a Prisma transaction.
+   *
+   * Uses a conditional SQL UPDATE so the read and increment are a single
+   * atomic operation — no two concurrent checkouts can both pass the limit.
+   */
+  async claimCoupon(tx: TxClient, couponId: string, orderId: string) {
+    const updated = await tx.$executeRaw`
+      UPDATE "Coupon"
+      SET "timesUsed" = "timesUsed" + 1
+      WHERE id = ${couponId}
+        AND ("usageLimit" IS NULL OR "timesUsed" < "usageLimit")
+    `;
+    if (updated === 0) {
+      throw new BadRequestException('This coupon has reached its usage limit.');
+    }
+    await tx.couponUsage.create({ data: { couponId, orderId } });
   }
 
   private validateDiscount(type: string, value: number) {

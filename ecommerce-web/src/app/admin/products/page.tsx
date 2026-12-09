@@ -1,11 +1,12 @@
-"use client";
+﻿"use client";
 
+import Image from "next/image";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Eye, PackagePlus, Pencil, Trash2 } from "lucide-react";
+import { Eye, OctagonX, PackagePlus, Pencil, Trash2 } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { API_V1 } from "@/lib/api";
-import { adminHeaders } from "@/lib/admin-api";
+import { API_V1, mediaUrl } from "@/lib/api";
+import { adminFetch } from "@/lib/admin-api";
 import { DataTable } from "@/components/admin/data-table";
 import { RowActions } from "@/components/admin/row-actions";
 
@@ -18,6 +19,7 @@ type Product = {
   stockQuantity: number;
   status: "DRAFT" | "ACTIVE" | "ARCHIVED";
   category?: { id: string; name: string } | null;
+  images?: { url: string; altText?: string | null }[];
 };
 
 export default function ProductsAdminPage() {
@@ -27,7 +29,7 @@ export default function ProductsAdminPage() {
 
   useEffect(() => {
     let active = true;
-    fetch(`${API_V1}/products/admin/all`, { headers: adminHeaders(false) })
+    adminFetch(`${API_V1}/products/admin/all`)
       .then(async (response) => {
         if (!response.ok) throw new Error("Could not load products.");
         return response.json() as Promise<Product[]>;
@@ -44,7 +46,28 @@ export default function ProductsAdminPage() {
   }, []);
 
   const columns: ColumnDef<Product>[] = [
-      { accessorKey: "name", header: "Product", cell: (info) => <span className="font-semibold">{info.getValue<string>()}</span> },
+      { accessorKey: "name", header: "Product", cell: ({ row }) => {
+        const img = row.original.images?.[0];
+        return (
+          <div className="flex items-center gap-3">
+            <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-[#dfe4dc] bg-[#edf1e9]">
+              {img ? (
+                <Image
+                  src={mediaUrl(img.url)}
+                  alt={img.altText ?? row.original.name}
+                  fill
+                  unoptimized
+                  sizes="40px"
+                  className="object-cover"
+                />
+              ) : (
+                <span className="flex h-full items-center justify-center text-[9px] font-bold text-[#9aaa9a]">—</span>
+              )}
+            </div>
+            <span className="font-semibold">{row.original.name}</span>
+          </div>
+        );
+      }},
       {
         id: "category",
         header: "Category",
@@ -81,6 +104,7 @@ export default function ProductsAdminPage() {
                 { label: "View", icon: <Eye size={16} />, onClick: () => router.push(`/admin/products/${row.original.id}`) },
                 { label: "Edit", icon: <Pencil size={16} />, onClick: () => router.push(`/admin/products/${row.original.id}/edit`) },
                 { label: "Archive", icon: <Trash2 size={16} />, destructive: true, onClick: () => router.push(`/admin/products/${row.original.id}/archive`) },
+                { label: "Delete", icon: <OctagonX size={16} />, destructive: true, onClick: () => router.push(`/admin/products/${row.original.id}/delete`) },
             ]}
           />
         ),

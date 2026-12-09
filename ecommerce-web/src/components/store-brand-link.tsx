@@ -33,7 +33,7 @@ export function StoreBrandLink({
           <Leaf size={19} />
         </span>
       )}
-      {showStoreName && <span className="max-w-[12rem] truncate">{storeName}</span>}
+      {/* {showStoreName && <span className="max-w-[12rem] truncate">{storeName}</span>} */}
     </Link>
   );
 }

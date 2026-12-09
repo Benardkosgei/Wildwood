@@ -1,4 +1,4 @@
-import { IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsInt, IsOptional, IsString, IsUUID, Min } from 'class-validator';
 
 export class CreateCartDto {
   @IsString()
@@ -12,8 +12,7 @@ export class CreateCartDto {
   @Min(1)
   quantity: number;
 
-  /** UUID assigned by the browser. Required — the service will reject requests without it. */
-  @IsString()
-  @MaxLength(128)
+  /** UUID assigned by the browser. Enforced as a valid v4 UUID. */
+  @IsUUID('4')
   guestKey: string;
 }

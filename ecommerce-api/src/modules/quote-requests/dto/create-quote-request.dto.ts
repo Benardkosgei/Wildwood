@@ -38,3 +38,15 @@ export class CreateQuoteRequestDto {
   @MaxLength(2000)
   message?: string;
 }
+
+export class UpdateQuoteRequestDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  status?: 'PENDING' | 'REPLIED' | 'CLOSED';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(5000)
+  adminNote?: string;
+}

@@ -7,7 +7,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { DataTable } from "@/components/admin/data-table";
 import { RowActions } from "@/components/admin/row-actions";
 import { API_V1 } from "@/lib/api";
-import { adminHeaders } from "@/lib/admin-api";
+import { adminFetch } from "@/lib/admin-api";
 
 type Customer = {
   id: string;
@@ -32,15 +32,13 @@ export default function CustomersAdminPage() {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
-  const [sessionExpired, setSessionExpired] = useState(false);
 
   useEffect(() => {
     let active = true;
     async function loadCustomers() {
       try {
-        const response = await fetch(`${API_V1}/customers`, { headers: adminHeaders(false) });
+        const response = await adminFetch(`${API_V1}/customers`);
         if (!response.ok) {
-          if (response.status === 401) setSessionExpired(true);
           const result = await response.json() as { message?: string | string[] };
           throw new Error(Array.isArray(result.message) ? result.message.join(", ") : result.message ?? "Could not load customers.");
         }
@@ -129,21 +127,7 @@ export default function CustomersAdminPage() {
       {loading ? (
         <p className="mt-6 rounded-2xl border border-[#dfe4dc] bg-white p-6 text-sm text-[#718071]">Loading customers…</p>
       ) : notice ? (
-        <div role="alert" className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          <p>{sessionExpired ? "Your admin session has expired. Sign in again to view customers." : notice}</p>
-          {sessionExpired && (
-            <button
-              type="button"
-              onClick={() => {
-                window.sessionStorage.removeItem("wildwood_admin_token");
-                window.location.reload();
-              }}
-              className="rounded-lg bg-[#173f35] px-3 py-2 font-bold text-white"
-            >
-              Sign in again
-            </button>
-          )}
-        </div>
+        <p role="alert" className="mt-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{notice}</p>
       ) : (
         <section className="mt-6 rounded-2xl border border-[#dfe4dc] bg-white">
           <DataTable

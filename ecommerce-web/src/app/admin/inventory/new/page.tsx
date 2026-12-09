@@ -1,10 +1,10 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { API_V1 } from "@/lib/api";
-import { adminHeaders } from "@/lib/admin-api";
+import { adminFetch } from "@/lib/admin-api";
 
 type ProductOption = {
   id: string;
@@ -28,7 +28,7 @@ export default function NewInventoryPage() {
     let active = true;
     async function loadProducts() {
       try {
-        const response = await fetch(`${API_V1}/inventory/options`, { headers: adminHeaders(false) });
+        const response = await adminFetch(`${API_V1}/inventory/options`);
         if (!response.ok) {
           const result = await response.json() as { message?: string | string[] };
           throw new Error(Array.isArray(result.message) ? result.message.join(", ") : result.message ?? "Could not load products.");
@@ -62,9 +62,9 @@ export default function NewInventoryPage() {
     setBusy(true);
     setNotice("");
     try {
-      const response = await fetch(`${API_V1}/inventory`, {
+      const response = await adminFetch(`${API_V1}/inventory`, {
         method: "POST",
-        headers: adminHeaders(),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...(kind === "variant" ? { variantId: id } : { productId: id }),
           warehouse,

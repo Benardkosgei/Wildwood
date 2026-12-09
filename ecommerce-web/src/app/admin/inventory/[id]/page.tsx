@@ -1,10 +1,10 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { API_V1 } from "@/lib/api";
-import { adminHeaders } from "@/lib/admin-api";
+import { adminFetch } from "@/lib/admin-api";
 
 type Movement = { id: string; quantityDelta: number; reason: string; actorUserId: string | null; createdAt: string };
 type InventoryRecord = {
@@ -46,7 +46,7 @@ export default function InventoryDetailPage() {
     let active = true;
     async function loadInventory() {
       try {
-        const response = await fetch(`${API_V1}/inventory/${id}`, { headers: adminHeaders(false) });
+        const response = await adminFetch(`${API_V1}/inventory/${id}`);
         if (!response.ok) {
           const result = await response.json() as { message?: string | string[] };
           throw new Error(Array.isArray(result.message) ? result.message.join(", ") : result.message ?? "Could not load inventory record.");
@@ -89,9 +89,9 @@ export default function InventoryDetailPage() {
     setNotice("");
     setIsError(false);
     try {
-      const response = await fetch(`${API_V1}/inventory/${id}`, {
+      const response = await adminFetch(`${API_V1}/inventory/${id}`, {
         method: "PATCH",
-        headers: adminHeaders(),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...(quantityDelta !== undefined ? { quantityDelta, reason } : {}),
           warehouse,

@@ -6,11 +6,11 @@ import { sanitizeRedirectPath } from "@/lib/auth-crypto";
 import { getCurrentCustomer } from "@/lib/auth-dal";
 
 type PageProps = {
-  searchParams: Promise<{ next?: string; loggedOut?: string }>;
+  searchParams: Promise<{ next?: string; loggedOut?: string; error?: string }>;
 };
 
 export default async function LoginPage({ searchParams }: PageProps) {
-  const { next, loggedOut } = await searchParams;
+  const { next, loggedOut, error } = await searchParams;
   const nextPath = sanitizeRedirectPath(next, "/account");
 
   const customer = await getCurrentCustomer();
@@ -37,7 +37,7 @@ export default async function LoginPage({ searchParams }: PageProps) {
         </>
       }
     >
-      <LoginForm nextPath={nextPath} loggedOut={loggedOut === "1"} />
+      <LoginForm nextPath={nextPath} loggedOut={loggedOut === "1"} googleError={error === "google_failed"} />
     </AuthShell>
   );
 }

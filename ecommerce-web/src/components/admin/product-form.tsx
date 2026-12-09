@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import Image from "next/image";
 import Link from "next/link";
@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { API_V1, mediaUrl } from "@/lib/api";
-import { adminHeaders } from "@/lib/admin-api";
+import { adminFetch } from "@/lib/admin-api";
 import { toast as swalToast } from "@/lib/swal";
 
 type Category = { id: string; name: string };
@@ -67,8 +67,8 @@ export function ProductForm({ productId }: { productId?: string }) {
     async function load() {
       try {
         const [categoryResponse, settingsResponse] = await Promise.all([
-          fetch(`${API_V1}/categories`),
-          fetch(`${API_V1}/store-settings/admin/settings`, { headers: adminHeaders(false) }),
+          adminFetch(`${API_V1}/categories`),
+          adminFetch(`${API_V1}/store-settings/admin/settings`),
         ]);
         if (!categoryResponse.ok || !settingsResponse.ok) throw new Error("Could not load product form settings.");
         const categoryData = await categoryResponse.json() as Category[];
@@ -77,7 +77,7 @@ export function ProductForm({ productId }: { productId?: string }) {
         if (active) setForm((current) => ({ ...current, currency: storeSettings.currency ?? "KES" }));
 
         if (productId) {
-          const productResponse = await fetch(`${API_V1}/products/${productId}`);
+          const productResponse = await adminFetch(`${API_V1}/products/admin/product/${productId}`);
           if (!productResponse.ok) throw new Error("Could not load product.");
           const product = await productResponse.json() as {
             name: string;
@@ -173,9 +173,8 @@ export function ProductForm({ productId }: { productId?: string }) {
     for (const id of initialImageIds) {
       if (!retainedIds.has(id)) {
         await responseData(
-          await fetch(`${API_V1}/products/${savedProductId}/images/${id}`, {
+          await adminFetch(`${API_V1}/products/${savedProductId}/images/${id}`, {
             method: "DELETE",
-            headers: adminHeaders(false),
           }),
           "Could not remove product image.",
         );
@@ -191,9 +190,8 @@ export function ProductForm({ productId }: { productId?: string }) {
       const body = new FormData();
       newImages.forEach((image) => body.append("files", image.file));
       uploadedImages = await responseData<ProductImage[]>(
-        await fetch(`${API_V1}/products/${savedProductId}/images`, {
+        await adminFetch(`${API_V1}/products/${savedProductId}/images`, {
           method: "POST",
-          headers: adminHeaders(false),
           body,
         }),
         "Could not upload product images.",
@@ -222,9 +220,9 @@ export function ProductForm({ productId }: { productId?: string }) {
       return { id: image.id, altText: image.altText.trim() };
     });
     await responseData<ProductImage[]>(
-      await fetch(`${API_V1}/products/${savedProductId}/images`, {
+      await adminFetch(`${API_V1}/products/${savedProductId}/images`, {
         method: "PATCH",
-        headers: adminHeaders(),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ images }),
       }),
       "Could not update product gallery.",
@@ -250,9 +248,9 @@ export function ProductForm({ productId }: { productId?: string }) {
         ...(!productId && !createdProductId ? { status: "ACTIVE" } : {}),
       };
       const existingProductId = productId ?? createdProductId;
-      const response = await fetch(existingProductId ? `${API_V1}/products/${existingProductId}` : `${API_V1}/products`, {
+      const response = await adminFetch(existingProductId ? `${API_V1}/products/${existingProductId}` : `${API_V1}/products`, {
         method: existingProductId ? "PATCH" : "POST",
-        headers: adminHeaders(),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
       const savedProduct = await responseData<{ id?: string }>(

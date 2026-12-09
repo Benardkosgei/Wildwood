@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -7,7 +7,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { DataTable } from "@/components/admin/data-table";
 import { RowActions } from "@/components/admin/row-actions";
 import { API_V1 } from "@/lib/api";
-import { adminHeaders } from "@/lib/admin-api";
+import { adminFetch } from "@/lib/admin-api";
 
 type StockRecord = {
   id: string;
@@ -47,7 +47,7 @@ export default function InventoryAdminPage() {
     let active = true;
     async function loadInventory() {
       try {
-        const response = await fetch(`${API_V1}/inventory`, { headers: adminHeaders(false) });
+        const response = await adminFetch(`${API_V1}/inventory`);
         if (!response.ok) {
           const result = await response.json() as { message?: string | string[] };
           throw new Error(Array.isArray(result.message) ? result.message.join(", ") : result.message ?? "Could not load inventory.");

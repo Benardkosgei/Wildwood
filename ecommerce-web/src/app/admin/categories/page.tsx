@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Eye, FolderPlus, Pencil, Trash2 } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { API_V1 } from "@/lib/api";
+import { adminFetch } from "@/lib/admin-api";
 import { DataTable } from "@/components/admin/data-table";
 import { RowActions } from "@/components/admin/row-actions";
 
@@ -17,7 +18,7 @@ export default function CategoriesAdminPage() {
 
   useEffect(() => {
     let active = true;
-    fetch(`${API_V1}/categories`)
+    adminFetch(`${API_V1}/categories/admin/all`)
       .then(async (response) => {
         if (!response.ok) throw new Error("Could not load categories.");
         return response.json() as Promise<Category[]>;

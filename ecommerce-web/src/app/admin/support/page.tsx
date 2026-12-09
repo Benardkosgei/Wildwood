@@ -1,8 +1,8 @@
-"use client";
+﻿"use client";
 
 import { useCallback, useEffect, useState } from "react";
 import { API_V1 } from "@/lib/api";
-import { adminHeaders } from "@/lib/admin-api";
+import { adminFetch } from "@/lib/admin-api";
 
 type Ticket = {
   id: string;
@@ -37,8 +37,7 @@ export default function AdminSupportPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await fetch(`${API_V1}/auth/admin/support`, {
-        headers: adminHeaders(false),
+      const response = await adminFetch(`${API_V1}/auth/admin/support`, {
         cache: "no-store",
       });
       const data = (await response.json()) as Ticket[] | { message?: string };
@@ -71,9 +70,9 @@ export default function AdminSupportPage() {
     setNotice("");
     const status = overrideStatus ?? statuses[ticket.id] ?? "IN_PROGRESS";
     try {
-      const response = await fetch(`${API_V1}/auth/admin/support/${ticket.id}`, {
+      const response = await adminFetch(`${API_V1}/auth/admin/support/${ticket.id}`, {
         method: "PATCH",
-        headers: adminHeaders(true),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ response: drafts[ticket.id] ?? "", status }),
       });
       const result = (await response.json()) as Ticket | { message?: string };

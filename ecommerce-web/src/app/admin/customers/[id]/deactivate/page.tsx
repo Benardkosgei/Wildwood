@@ -1,10 +1,10 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { API_V1 } from "@/lib/api";
-import { adminHeaders } from "@/lib/admin-api";
+import { adminFetch } from "@/lib/admin-api";
 
 export default function DeactivateCustomerPage() {
   const { id } = useParams<{ id: string }>();
@@ -18,7 +18,7 @@ export default function DeactivateCustomerPage() {
     let active = true;
     async function loadCustomer() {
       try {
-        const response = await fetch(`${API_V1}/customers/${id}`, { headers: adminHeaders(false) });
+        const response = await adminFetch(`${API_V1}/customers/${id}`);
         if (!response.ok) throw new Error("Could not load customer.");
         const result = await response.json() as {
           firstName: string | null;
@@ -48,7 +48,7 @@ export default function DeactivateCustomerPage() {
     setBusy(true);
     setNotice("");
     try {
-      const response = await fetch(`${API_V1}/customers/${id}`, { method: "DELETE", headers: adminHeaders(false) });
+      const response = await adminFetch(`${API_V1}/customers/${id}`, { method: "DELETE" });
       if (!response.ok) {
         const result = await response.json() as { message?: string | string[] };
         throw new Error(Array.isArray(result.message) ? result.message.join(", ") : result.message ?? "Could not deactivate customer.");

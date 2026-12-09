@@ -3,6 +3,7 @@
 import { useActionState, useEffect } from "react";
 import { registerAction, type AuthActionState } from "@/app/actions/customer-auth";
 import { PasswordInput } from "@/components/auth/password-input";
+import { GoogleButton } from "@/components/auth/google-button";
 import { toast } from "@/lib/swal";
 
 const initialState: AuthActionState = { status: "idle" };
@@ -68,6 +69,14 @@ export function RegisterForm({ nextPath }: { nextPath: string }) {
       <button type="submit" disabled={pending} className="mt-2 w-full rounded-full bg-[#173f35] px-6 py-3.5 text-sm font-bold text-white transition hover:bg-[#245b4d] disabled:cursor-wait disabled:opacity-70">
         {pending ? "Creating account..." : "Create account"}
       </button>
+
+      <div className="relative my-2 flex items-center gap-3">
+        <span className="h-px flex-1 bg-[#edf0ea]" />
+        <span className="text-xs font-medium text-[#9aaa9a]">or</span>
+        <span className="h-px flex-1 bg-[#edf0ea]" />
+      </div>
+
+      <GoogleButton label="Sign up with Google" next={nextPath} />
     </form>
   );
 }

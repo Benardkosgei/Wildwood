@@ -59,11 +59,13 @@ model User {
   id           String     @id @default(uuid())
   email        String     @unique
   phone        String?    @unique
-  passwordHash String
+  passwordHash String?
+  googleId     String?    @unique
   status       UserStatus @default(ACTIVE)
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
   deletedAt    DateTime?
+  passwordChangedAt DateTime?
 
   profile             CustomerProfile?
   roles               UserRole[]
@@ -214,6 +216,7 @@ model Product {
   orderItems    OrderItem[]
   wishlistItems WishlistItem[]
   reviews       Review[]
+  quoteRequests  QuoteRequest[]
 
   @@index([status, categoryId])
   @@index([brandId])
@@ -357,6 +360,7 @@ model Order {
   payments      Payment[]
   reservations  StockReservation[]
   couponCode    String?
+  couponUsage   CouponUsage?
 
   @@index([status, createdAt])
   @@index([customerId, createdAt])
@@ -510,6 +514,24 @@ model AuditLog {
   @@index([createdAt])
 }
 
+model QuoteRequest {
+  id            String    @id @default(uuid())
+  productId     String
+  customerName  String
+  customerEmail String
+  customerPhone String?
+  quantity      Int
+  message       String?
+  status        String    @default("PENDING")   // PENDING | REPLIED | CLOSED
+  adminNote     String?
+  repliedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  product       Product   @relation(fields: [productId], references: [id])
+
+  @@index([status, createdAt])
+  @@index([productId])
+}
 model StoreSetting {
   key       String   @id
   value     String
@@ -527,8 +549,22 @@ model Coupon {
   startsAt      DateTime?
   expiresAt     DateTime?
   isActive      Boolean            @default(true)
+  usageLimit    Int?
+  timesUsed     Int                @default(0)
   createdAt     DateTime           @default(now())
   updatedAt     DateTime           @updatedAt
+  usages        CouponUsage[]
 
   @@index([isActive, startsAt, expiresAt])
+}
+
+model CouponUsage {
+  id        String   @id @default(uuid())
+  couponId  String
+  orderId   String   @unique
+  createdAt DateTime @default(now())
+  coupon    Coupon   @relation(fields: [couponId], references: [id])
+  order     Order    @relation(fields: [orderId], references: [id])
+
+  @@index([couponId])
 }

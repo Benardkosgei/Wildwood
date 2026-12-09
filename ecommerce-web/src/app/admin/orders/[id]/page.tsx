@@ -1,10 +1,10 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { API_V1 } from "@/lib/api";
-import { adminHeaders } from "@/lib/admin-api";
+import { adminFetch } from "@/lib/admin-api";
 
 type OrderStatus =
   | "PENDING_PAYMENT"
@@ -101,7 +101,7 @@ export default function OrderDetailPage() {
     let active = true;
     async function loadOrder() {
       try {
-        const response = await fetch(`${API_V1}/orders/${id}`, { headers: adminHeaders(false) });
+        const response = await adminFetch(`${API_V1}/orders/${id}`);
         if (!response.ok) {
           const result = await response.json() as { message?: string | string[] };
           throw new Error(Array.isArray(result.message) ? result.message.join(", ") : result.message ?? "Could not load order.");
@@ -133,9 +133,9 @@ export default function OrderDetailPage() {
     setNotice("");
     setIsError(false);
     try {
-      const response = await fetch(`${API_V1}/orders/${id}`, {
+      const response = await adminFetch(`${API_V1}/orders/${id}`, {
         method: "PATCH",
-        headers: adminHeaders(),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: nextStatus, note }),
       });
       if (!response.ok) {

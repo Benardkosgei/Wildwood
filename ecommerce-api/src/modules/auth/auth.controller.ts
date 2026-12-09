@@ -1,4 +1,7 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+﻿import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { AuthGuard as PassportAuthGuard } from '@nestjs/passport';
+import { ConfigService } from '@nestjs/config';
+import type { Response } from 'express';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { AuthService } from './auth.service.js';
 import { CreateAuthDto } from './dto/create-auth.dto.js';
@@ -19,7 +22,10 @@ import { AssignAdminRoleDto } from './dto/admin-user.dto.js';
 @Controller('auth')
 @UseGuards(ThrottlerGuard)
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly config: ConfigService,
+  ) {}
 
   @Post('register')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
@@ -177,5 +183,61 @@ export class AuthController {
     @Body() dto: ChangePasswordDto,
   ) {
     return this.authService.changePassword(request.userId, dto.currentPassword, dto.newPassword);
+  }
+
+  @Get('google')
+  @UseGuards(PassportAuthGuard('google'))
+  googleLogin() {
+    // Passport handles the redirect to Google
+  }
+
+  @Get('google/callback')
+  @UseGuards(PassportAuthGuard('google'))
+  async googleCallback(
+    @Req() request: {
+      user?: { googleId: string; email: string; firstName: string | null; lastName: string | null };
+      query?: { state?: string };
+    },
+    @Res() response: Response,
+  ) {
+    const frontendUrl = (this.config.get<string>('FRONTEND_URL') ?? 'http://localhost:3000').replace(/\/$/, '');
+
+    const profile = request.user;
+    if (!profile?.email) {
+      return response.redirect(`${frontendUrl}/login?error=google_failed`);
+    }
+
+    // Decode the `next` path carried through OAuth state (Passport wraps our value in its own state object)
+    let nextPath = '/account';
+    try {
+      const rawState = request.query?.state;
+      if (rawState) {
+        const decoded = JSON.parse(Buffer.from(decodeURIComponent(String(rawState)), 'base64').toString('utf8')) as { next?: string };
+        if (typeof decoded.next === 'string' && decoded.next.startsWith('/')) {
+          nextPath = decoded.next;
+        }
+      }
+    } catch { /* ignore malformed state — fall back to /account */ }
+
+    let tokens: { accessToken: string; refreshToken: string };
+    try {
+      tokens = await this.authService.googleAuth(profile);
+    } catch {
+      return response.redirect(`${frontendUrl}/login?error=google_failed`);
+    }
+
+    // Set tokens in a short-lived HttpOnly cookie — never exposed in the URL or browser history.
+    // The Next.js /api/auth/google/session route reads and immediately clears this cookie.
+    const handoff = Buffer.from(JSON.stringify({ accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, next: nextPath })).toString('base64');
+    const isProduction = process.env.NODE_ENV === 'production';
+    response.cookie('wildwood_oauth_handoff', handoff, {
+      httpOnly: true,
+      secure: isProduction,
+      sameSite: isProduction ? 'none' : 'lax',
+      maxAge: 60 * 1000, // 60 seconds — just enough to complete the redirect
+      path: '/',
+    });
+
+    return response.redirect(`${frontendUrl}/api/auth/google/session`);
   }
 }

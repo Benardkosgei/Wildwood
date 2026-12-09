@@ -1,9 +1,10 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { API_V1 } from "@/lib/api";
+import { adminFetch } from "@/lib/admin-api";
 
 type Category = {
   id: string;

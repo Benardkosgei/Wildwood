@@ -1,9 +1,9 @@
-"use client";
+﻿"use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { PasswordInput } from "@/components/auth/password-input";
 import { API_V1 } from "@/lib/api";
-import { adminHeaders } from "@/lib/admin-api";
+import { adminFetch } from "@/lib/admin-api";
 import { toast } from "@/lib/swal";
 
 const inputClass =
@@ -31,8 +31,7 @@ export default function SecuritySettingsPage() {
 
   const loadAdminUsers = useCallback(async () => {
     try {
-      const response = await fetch(`${API_V1}/auth/admin/users`, {
-        headers: adminHeaders(false),
+      const response = await adminFetch(`${API_V1}/auth/admin/users`, {
         cache: "no-store",
       });
       if (!response.ok) return;
@@ -55,9 +54,9 @@ export default function SecuritySettingsPage() {
     }
     setBusy(true);
     try {
-      const response = await fetch(`${API_V1}/auth/password`, {
+      const response = await adminFetch(`${API_V1}/auth/password`, {
         method: "PATCH",
-        headers: adminHeaders(),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ currentPassword, newPassword }),
       });
       const data = (await response.json()) as { message?: string | string[] };
@@ -81,9 +80,9 @@ export default function SecuritySettingsPage() {
     event.preventDefault();
     setAdminBusy(true);
     try {
-      const response = await fetch(`${API_V1}/auth/admin/users`, {
+      const response = await adminFetch(`${API_V1}/auth/admin/users`, {
         method: "POST",
-        headers: adminHeaders(),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: adminEmail.trim().toLowerCase(), role: adminRole }),
       });
       const data = (await response.json()) as { message?: string | string[] };

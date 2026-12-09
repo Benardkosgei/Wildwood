@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { AlertCircle, Banknote, Boxes, Eye, Package, Pencil, ShoppingCart, Tags, Trash2 } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { API_V1 } from "@/lib/api";
-import { adminHeaders } from "@/lib/admin-api";
+import { adminFetch } from "@/lib/admin-api";
 import { DataTable } from "@/components/admin/data-table";
 import { RowActions } from "@/components/admin/row-actions";
 
@@ -36,9 +36,9 @@ export default function AdminOverviewPage() {
 
   useEffect(() => {
     Promise.all([
-      fetch(`${API_V1}/products`).then((response) => response.json()),
-      fetch(`${API_V1}/categories`).then((response) => response.json()),
-      fetch(`${API_V1}/orders`, { headers: adminHeaders(false) }).then((r) => r.json()),
+      adminFetch(`${API_V1}/products`).then((response) => response.json()),
+      adminFetch(`${API_V1}/categories`).then((response) => response.json()),
+      adminFetch(`${API_V1}/orders`).then((r) => r.json()),
     ])
       .then(([productData, categoryData, orderData]) => {
         setProducts(Array.isArray(productData) ? productData : []);

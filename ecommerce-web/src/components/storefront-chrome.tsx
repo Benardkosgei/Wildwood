@@ -6,12 +6,14 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, Heart, MapPin, Menu, Search, ShoppingBag, UserRound, X } from "lucide-react";
 import { FaFacebookF, FaInstagram, FaTiktok, FaWhatsapp, FaYoutube } from "react-icons/fa6";
 import { StoreBrandLink } from "@/components/store-brand-link";
+import { MobileNav } from "@/components/mobile-nav";
 import { API_V1, mediaUrl } from "@/lib/api";
 
 type StoreSettings = {
   storeName: string;
   storeTagline: string;
   logoUrl: string | null;
+  faviconUrl: string | null;
   town: string;
   county: string;
   country: string;
@@ -28,6 +30,7 @@ const defaultSettings: StoreSettings = {
   storeName: "Wildwood",
   storeTagline: "",
   logoUrl: null,
+  faviconUrl: null,
   town: "",
   county: "",
   country: "Kenya",
@@ -70,6 +73,8 @@ export function StorefrontChrome({ children }: { children: ReactNode }) {
       document.querySelectorAll<HTMLLinkElement>('link[rel~="icon"]').forEach((link) => {
         link.href = href;
       });
+      // Also update the settings state so MobileNav re-renders with the new favicon
+      setSettings((prev) => ({ ...prev, faviconUrl: faviconUrl ?? null }));
     }
     window.addEventListener("wildwood-store-settings-updated", updateFavicon);
     return () => window.removeEventListener("wildwood-store-settings-updated", updateFavicon);
@@ -92,6 +97,7 @@ export function StorefrontChrome({ children }: { children: ReactNode }) {
           ...data,
           storeName: data.storeName || defaultSettings.storeName,
           logoUrl: data.logoUrl ?? null,
+          faviconUrl: data.faviconUrl ?? null,
         });
       } catch (error) {
         if (error instanceof Error && error.name === "AbortError") return;
@@ -246,7 +252,7 @@ export function StorefrontChrome({ children }: { children: ReactNode }) {
               <Link
                 href={accountHref}
                 aria-label={accountLabel}
-                className="hidden items-center gap-2 rounded-xl px-2 py-2 text-sm font-semibold text-[#526258] transition hover:bg-[#f1f5f0] hover:text-[#173f35] sm:inline-flex"
+                className="hidden items-center gap-2 rounded-xl px-2 py-2 text-sm font-semibold text-[#526258] transition hover:bg-[#f1f5f0] hover:text-[#173f35] md:inline-flex"
               >
                 <UserRound size={19} aria-hidden="true" />
                 <span className="hidden xl:inline">{accountLabel}</span>
@@ -254,14 +260,14 @@ export function StorefrontChrome({ children }: { children: ReactNode }) {
               <Link
                 href="/wishlist"
                 aria-label={`Saved items, ${sessionUser?.savedItemCount ?? 0} items`}
-                className="relative inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#f1f5f0] text-[#29483e] transition hover:bg-[#e8eee6] hover:text-[#173f35]"
+                className="relative hidden md:inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#f1f5f0] text-[#29483e] transition hover:bg-[#e8eee6] hover:text-[#173f35]"
               >
                 <Heart size={21} aria-hidden="true" />{Boolean(sessionUser?.savedItemCount) && <span className="absolute right-0 top-0 grid min-h-5 min-w-5 -translate-y-1/4 translate-x-1/4 place-items-center rounded-full border border-[#12372f] bg-white px-1 text-[10px] font-extrabold leading-none text-[#12372f]">{sessionUser?.savedItemCount}</span>}
               </Link>
               <Link
                 href="/cart"
                 aria-label={`Shopping cart, ${cartItemCount} items`}
-                className="relative inline-flex items-center gap-2 rounded-full bg-[#173f35] px-3 py-2.5 text-sm font-bold text-white transition hover:bg-[#245b4e] sm:px-4"
+                className="relative hidden md:inline-flex items-center gap-2 rounded-full bg-[#173f35] px-3 py-2.5 text-sm font-bold text-white transition hover:bg-[#245b4e] sm:px-4"
               >
                 <ShoppingBag size={18} aria-hidden="true" />
                 <span className="hidden sm:inline">Cart</span>
@@ -324,7 +330,7 @@ export function StorefrontChrome({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      <div className="flex flex-1 flex-col">{children}</div>
+      <div className="flex flex-1 flex-col pb-20 md:pb-0">{children}</div>
 
       <footer className="mt-auto bg-[#12372f] text-white">
         <div className="mx-auto grid max-w-[1320px] gap-10 px-5 py-12 sm:px-6 md:grid-cols-2 lg:grid-cols-[1.4fr_.7fr_1fr] lg:gap-16 lg:px-8 lg:py-14">
@@ -335,7 +341,7 @@ export function StorefrontChrome({ children }: { children: ReactNode }) {
               className="text-xl text-white"
             />
             <p className="mt-4 max-w-sm text-sm leading-6 text-[#c7d5ce]">
-              {settings.storeTagline || "Find the pieces that make time outside feel like time well spent."}
+              { "Find the pieces that make time outside feel like time well spent."}
             </p>
           </div>
 
@@ -385,6 +391,15 @@ export function StorefrontChrome({ children }: { children: ReactNode }) {
           </div>
         </div>
       </footer>
+
+      {/* ── Mobile bottom navigation bar ── */}
+      <MobileNav
+        cartItemCount={cartItemCount}
+        savedItemCount={sessionUser?.savedItemCount ?? 0}
+        isLoggedIn={Boolean(sessionUser)}
+        faviconUrl={settings.faviconUrl}
+        storeName={settings.storeName}
+      />
     </div>
   );
 }

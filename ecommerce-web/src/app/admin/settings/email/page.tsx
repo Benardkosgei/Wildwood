@@ -1,8 +1,8 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useState } from "react";
 import { API_V1 } from "@/lib/api";
-import { adminHeaders } from "@/lib/admin-api";
+import { adminFetch } from "@/lib/admin-api";
 
 type EmailStatus = {
   configured: Record<string, boolean>;
@@ -17,7 +17,7 @@ export default function EmailSettingsPage() {
 
   useEffect(() => {
     let active = true;
-    fetch(`${API_V1}/store-settings/admin/email-status`, { headers: adminHeaders(false) })
+    adminFetch(`${API_V1}/store-settings/admin/email-status`)
       .then(async (response) => {
         const data = await response.json() as EmailStatus & { message?: string | string[] };
         if (!response.ok) throw new Error(Array.isArray(data.message) ? data.message.join(", ") : data.message ?? "Could not check email configuration.");

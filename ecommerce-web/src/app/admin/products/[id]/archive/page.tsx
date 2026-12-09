@@ -1,10 +1,10 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { API_V1 } from "@/lib/api";
-import { adminHeaders } from "@/lib/admin-api";
+import { adminFetch } from "@/lib/admin-api";
 
 export default function ArchiveProductPage() {
   const { id } = useParams<{ id: string }>();
@@ -16,10 +16,12 @@ export default function ArchiveProductPage() {
 
   useEffect(() => {
     let active = true;
-    fetch(`${API_V1}/products/${id}`)
+    adminFetch(`${API_V1}/products/admin/product/${id}`)
       .then(async (response) => {
         if (!response.ok) throw new Error("Could not load product.");
-        return response.json() as Promise<{ name: string } | null>;
+        const text = await response.text();
+        if (!text) throw new Error("Product not found.");
+        return JSON.parse(text) as { name: string } | null;
       })
       .then((product) => {
         if (!product) throw new Error("Product not found.");
@@ -41,8 +43,18 @@ export default function ArchiveProductPage() {
     setBusy(true);
     setNotice("");
     try {
-      const response = await fetch(`${API_V1}/products/${id}`, { method: "DELETE", headers: adminHeaders(false) });
-      if (!response.ok) throw new Error("Could not archive product.");
+      const response = await adminFetch(`${API_V1}/products/${id}`, { method: "DELETE" });
+      if (!response.ok) {
+        const text = await response.text();
+        let message = "Could not archive product.";
+        if (text) {
+          try {
+            const body = JSON.parse(text) as { message?: string | string[] };
+            if (body.message) message = Array.isArray(body.message) ? body.message.join(", ") : body.message;
+          } catch { /* use default message */ }
+        }
+        throw new Error(message);
+      }
       router.push("/admin/products");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not archive product.");

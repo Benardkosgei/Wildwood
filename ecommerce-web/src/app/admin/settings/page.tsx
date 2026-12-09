@@ -1,8 +1,8 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useState, type FormEvent } from "react";
 import { API_V1 } from "@/lib/api";
-import { adminHeaders, notifyStoreSettingsUpdated } from "@/lib/admin-api";
+import { adminFetch, notifyStoreSettingsUpdated } from "@/lib/admin-api";
 
 type SettingsForm = {
   storeName: string;
@@ -34,7 +34,7 @@ export default function StoreSettingsPage() {
 
   useEffect(() => {
     let active = true;
-    fetch(`${API_V1}/store-settings/admin/settings`, { headers: adminHeaders(false) })
+    adminFetch(`${API_V1}/store-settings/admin/settings`)
       .then(async (response) => {
         const data = await response.json() as Partial<SettingsForm> & { message?: string | string[] };
         if (!response.ok) throw new Error(Array.isArray(data.message) ? data.message.join(", ") : data.message ?? "Could not load store settings.");
@@ -59,9 +59,9 @@ export default function StoreSettingsPage() {
     setBusy(true);
     setNotice("");
     try {
-      const response = await fetch(`${API_V1}/store-settings/admin/settings`, {
+      const response = await adminFetch(`${API_V1}/store-settings/admin/settings`, {
         method: "PATCH",
-        headers: adminHeaders(),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(settings),
       });
       const data = await response.json() as Partial<SettingsForm> & { message?: string | string[] };

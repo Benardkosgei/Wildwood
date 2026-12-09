@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -95,6 +96,19 @@ export function AdminShell({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // Listen for session-expired events fired by adminFetch anywhere in the admin.
+  useEffect(() => {
+    function onSessionExpired(event: Event) {
+      const status = (event as CustomEvent<{ status: number }>).detail?.status;
+      setToken(null);
+      setNotice(status === 403
+        ? "This account does not have administrator access."
+        : "Your admin session expired. Please sign in again.");
+    }
+    window.addEventListener("wildwood-admin-session-expired", onSessionExpired);
+    return () => window.removeEventListener("wildwood-admin-session-expired", onSessionExpired);
+  }, []);
+
   useEffect(() => {
     let active = true;
     const loadBrand = () => {
@@ -155,12 +169,26 @@ export function AdminShell({ children }: { children: ReactNode }) {
     return (
       <main className="grid min-h-screen place-items-center bg-[#eef2ec] px-5 text-[#172117]">
         <div className="w-full max-w-md rounded-[28px] border border-[#dfe4dc] bg-white p-7 shadow-[0_20px_60px_rgba(23,63,53,.10)]">
-          <Link href="/" className="text-sm font-bold uppercase tracking-[.16em] text-[#718071]">
-            Wildwood
+          <Link href="/" aria-label={`${storeBrand.storeName} home`}>
+            {storeBrand.logoUrl ? (
+              <Image
+                src={storeBrand.logoUrl.startsWith("http") ? storeBrand.logoUrl : `${API_URL}${storeBrand.logoUrl}`}
+                alt={storeBrand.storeName}
+                width={160}
+                height={48}
+                unoptimized
+                className="h-12 w-auto object-contain"
+                priority
+              />
+            ) : (
+              <span className="text-sm font-bold uppercase tracking-[.16em] text-[#718071]">
+                {storeBrand.storeName}
+              </span>
+            )}
           </Link>
           <h1 className="mt-5 text-3xl font-bold">Admin sign in</h1>
           <p className="mt-2 text-sm leading-6 text-[#718071]">
-            Sign in to manage the Wildwood catalogue and store.
+            Sign in to manage catalogue and store.
           </p>
           <form onSubmit={login} className="mt-7 space-y-4">
             <label className="block text-sm font-semibold">
@@ -200,17 +228,17 @@ export function AdminShell({ children }: { children: ReactNode }) {
 
   const sidebar = (
     <aside className="flex h-full flex-col border-r border-[#dfe4dc] bg-[#173f35] text-white">
-      <div className={`flex h-[72px] items-center justify-between ${collapsed ? "px-3" : "px-5"}`}>
+      <div className={`flex h-[72px] pt-3 ${collapsed ? "px-3" : "px-5"}`}>
         <Link
           href="/admin"
           aria-label={`${storeBrand.storeName} admin home`}
-          className={`flex min-w-0 items-center ${collapsed ? "mx-auto justify-center" : "flex-1"}`}
+          className={`flex min-w-0 ${collapsed ? "mx-auto" : "flex-1"}`}
         >
           {storeBrand.logoUrl ? (
             <span
               aria-hidden="true"
-              className={`block shrink-0 bg-contain bg-center bg-no-repeat ${
-                collapsed ? "h-10 w-[52px]" : "h-12 w-full max-w-[200px]"
+              className={`block shrink-0 bg-contain bg-no-repeat ${
+                collapsed ? "h-10 w-[60px]" : "h-12 w-full max-w-[220px]"
               }`}
               style={{
                 backgroundImage: `url("${storeBrand.logoUrl.startsWith("http") ? storeBrand.logoUrl : `${API_URL}${storeBrand.logoUrl}`}")`,

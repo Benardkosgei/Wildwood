@@ -21,6 +21,8 @@ export type CustomerProfile = {
   firstName: string | null;
   lastName: string | null;
   ordersCount: number;
+  hasPassword: boolean;
+  hasGoogleAccount: boolean;
 };
 
 export type CustomerOrder = {

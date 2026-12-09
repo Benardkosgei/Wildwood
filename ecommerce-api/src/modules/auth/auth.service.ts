@@ -28,6 +28,7 @@ type UserWithProfile = {
   email: string;
   phone: string | null;
   status: string;
+  passwordChangedAt?: Date | null;
   profile?: {
     firstName: string | null;
     lastName: string | null;
@@ -49,12 +50,6 @@ export class AuthService {
     const firstName = dto.firstName?.trim() || null;
     const lastName = dto.lastName?.trim() || null;
 
-    const existing = await this.prisma.user.findUnique({
-      where: { email },
-      select: { id: true },
-    });
-    if (existing) throw new ConflictException('Email is already registered');
-
     const passwordHash = await argon2.hash(dto.password);
     try {
       const user = await this.prisma.user.create({
@@ -63,10 +58,7 @@ export class AuthService {
           phone,
           passwordHash,
           profile: {
-            create: {
-              firstName,
-              lastName,
-            },
+            create: { firstName, lastName },
           },
         },
         select: {
@@ -74,6 +66,7 @@ export class AuthService {
           email: true,
           phone: true,
           status: true,
+          passwordChangedAt: true,
           profile: { select: { firstName: true, lastName: true } },
         },
       });
@@ -97,14 +90,17 @@ export class AuthService {
         status: true,
         deletedAt: true,
         passwordHash: true,
+        passwordChangedAt: true,
         profile: { select: { firstName: true, lastName: true } },
       },
     });
-    if (!user || !(await argon2.verify(user.passwordHash, password))) {
+
+    // Check account state before the expensive argon2 verify (Gap 6)
+    if (!user || user.deletedAt || user.status !== 'ACTIVE') {
       throw new UnauthorizedException('Invalid credentials');
     }
-    if (user.deletedAt || user.status !== 'ACTIVE') {
-      throw new UnauthorizedException('Account is not active');
+    if (!user.passwordHash || !(await argon2.verify(user.passwordHash, password))) {
+      throw new UnauthorizedException('Invalid credentials');
     }
 
     return this.issueSessionTokens(user);
@@ -122,6 +118,7 @@ export class AuthService {
             phone: true,
             status: true,
             deletedAt: true,
+            passwordChangedAt: true,
             profile: { select: { firstName: true, lastName: true } },
           },
         },
@@ -173,7 +170,7 @@ export class AuthService {
 
     return {
       user: this.formatUser(stored.user),
-      accessToken: await this.accessToken(stored.user.id, stored.user.email),
+      accessToken: await this.accessToken(stored.user.id, stored.user.email, stored.user.passwordChangedAt),
       refreshToken: nextRefreshToken,
     };
   }
@@ -263,7 +260,7 @@ export class AuthService {
       throw new BadRequestException('Reset link is invalid or has expired. Please request a new one.');
     }
 
-    if (await argon2.verify(record.user.passwordHash, newPassword)) {
+    if (record.user.passwordHash && await argon2.verify(record.user.passwordHash, newPassword)) {
       throw new BadRequestException('New password must be different from your current password');
     }
 
@@ -297,6 +294,8 @@ export class AuthService {
         phone: true,
         status: true,
         createdAt: true,
+        passwordHash: true,
+        googleId: true,
         profile: {
           select: {
             id: true,
@@ -318,6 +317,8 @@ export class AuthService {
       firstName: user.profile?.firstName ?? null,
       lastName: user.profile?.lastName ?? null,
       ordersCount: user.profile?._count.orders ?? 0,
+      hasPassword: user.passwordHash !== null,
+      hasGoogleAccount: user.googleId !== null,
     };
   }
 
@@ -605,20 +606,21 @@ export class AuthService {
       select: { id: true, passwordHash: true },
     });
     if (!user) throw new NotFoundException('Account not found');
-    if (!(await argon2.verify(user.passwordHash, currentPassword))) {
+    if (!user.passwordHash || !(await argon2.verify(user.passwordHash, currentPassword))) {
       throw new UnauthorizedException('Current password is incorrect');
     }
-    if (await argon2.verify(user.passwordHash, newPassword)) {
+    if (user.passwordHash && await argon2.verify(user.passwordHash, newPassword)) {
       throw new BadRequestException('New password must be different from the current password');
     }
 
+    const now = new Date();
     await this.prisma.user.update({
       where: { id: user.id },
-      data: { passwordHash: await argon2.hash(newPassword) },
+      data: { passwordHash: await argon2.hash(newPassword), passwordChangedAt: now },
     });
     await this.prisma.refreshToken.updateMany({
       where: { userId: user.id, revokedAt: null },
-      data: { revokedAt: new Date() },
+      data: { revokedAt: now },
     });
     return { message: 'Password updated' };
   }
@@ -695,9 +697,77 @@ export class AuthService {
 
     return {
       user: this.formatUser(user),
-      accessToken: await this.accessToken(user.id, user.email),
+      accessToken: await this.accessToken(user.id, user.email, user.passwordChangedAt),
       refreshToken,
     };
+  }
+
+  /**
+   * Find or create a user via Google OAuth, then issue session tokens.
+   * No password is required — the Google ID is the credential.
+   */
+  async googleAuth(profile: { googleId: string; email: string; firstName: string | null; lastName: string | null }) {
+    const email = profile.email.trim().toLowerCase();
+
+    let user = await this.prisma.user.findFirst({
+      where: { OR: [{ googleId: profile.googleId }, { email }] },
+      select: {
+        id: true, email: true, phone: true, status: true, deletedAt: true,
+        googleId: true, passwordChangedAt: true,
+        profile: { select: { firstName: true, lastName: true } },
+      },
+    });
+
+    if (user) {
+      if (user.deletedAt || user.status !== 'ACTIVE') {
+        throw new UnauthorizedException('This account is not active.');
+      }
+      if (!user.googleId) {
+        await this.prisma.user.update({ where: { id: user.id }, data: { googleId: profile.googleId } });
+      }
+    } else {
+      try {
+        user = await this.prisma.user.create({
+          data: {
+            email,
+            googleId: profile.googleId,
+            passwordHash: null,
+            profile: {
+              create: {
+                firstName: profile.firstName,
+                lastName: profile.lastName,
+              },
+            },
+          },
+          select: {
+            id: true, email: true, phone: true, status: true, deletedAt: true,
+            googleId: true, passwordChangedAt: true,
+            profile: { select: { firstName: true, lastName: true } },
+          },
+        });
+      } catch (error) {
+        // Concurrent sign-in race: another request created this user between our findFirst and create
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          const existing = await this.prisma.user.findFirst({
+            where: { OR: [{ googleId: profile.googleId }, { email }] },
+            select: {
+              id: true, email: true, phone: true, status: true, deletedAt: true,
+              googleId: true, passwordChangedAt: true,
+              profile: { select: { firstName: true, lastName: true } },
+            },
+          });
+          if (!existing) throw new ConflictException('Account creation conflict. Please try again.');
+          if (existing.deletedAt || existing.status !== 'ACTIVE') {
+            throw new UnauthorizedException('This account is not active.');
+          }
+          user = existing;
+        } else {
+          throw error;
+        }
+      }
+    }
+
+    return this.issueSessionTokens(user);
   }
 
   private formatUser(user: UserWithProfile) {
@@ -711,8 +781,13 @@ export class AuthService {
     };
   }
 
-  private accessToken(id: string, email: string) {
-    return this.jwt.signAsync({ sub: id, email });
+  private accessToken(id: string, email: string, passwordChangedAt?: Date | null) {
+    return this.jwt.signAsync({
+      sub: id,
+      email,
+      // Embed password-change epoch so guards can reject tokens issued before a password change.
+      ...(passwordChangedAt ? { pwdv: Math.floor(passwordChangedAt.getTime() / 1000) } : {}),
+    });
   }
 
   private hashToken(token: string) {

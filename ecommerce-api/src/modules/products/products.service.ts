@@ -138,6 +138,19 @@ export class ProductsService {
     });
   }
 
+  findOneAdmin(id: string) {
+    return this.prisma.product.findUnique({
+      where: { id },
+      include: {
+        category: true,
+        brand: true,
+        images: { orderBy: { sortOrder: 'asc' } },
+        variants: true,
+        inventory: true,
+      },
+    });
+  }
+
   findOne(id: string) {
     return this.prisma.product.findFirst({
       where: { id, deletedAt: null, status: 'ACTIVE' },
@@ -166,24 +179,40 @@ export class ProductsService {
     return product;
   }
 
-  update(id: string, dto: UpdateProductDto) {
-    return this.prisma.product.update({
-      where: { id },
-      data: {
-        name: dto.name,
-        slug: dto.slug,
-        sku: dto.sku,
-        shortDescription: dto.shortDescription,
-        description: dto.description,
-        regularPrice: dto.regularPrice?.toFixed(2),
-        salePrice: dto.salePrice?.toFixed(2),
-        specifications: dto.specifications?.map(({ name, value }) => ({ name, value })),
-        categoryId: dto.categoryId,
-        currency: dto.currency,
-        brandId: dto.brandId,
-        status: dto.status,
-      },
-    });
+  async update(id: string, dto: UpdateProductDto) {
+    try {
+      return await this.prisma.product.update({
+        where: { id },
+        data: {
+          name: dto.name,
+          slug: dto.slug,
+          sku: dto.sku,
+          shortDescription: dto.shortDescription,
+          description: dto.description,
+          regularPrice: dto.regularPrice?.toFixed(2),
+          salePrice: dto.salePrice?.toFixed(2),
+          specifications: dto.specifications?.map(({ name, value }) => ({ name, value })),
+          categoryId: dto.categoryId,
+          currency: dto.currency,
+          brandId: dto.brandId,
+          status: dto.status,
+        },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError) {
+        if (error.code === 'P2002') {
+          const targets = Array.isArray(error.meta?.target) ? error.meta.target.join(', ') : String(error.meta?.target ?? 'slug or SKU');
+          throw new ConflictException(`A product already uses this ${targets}. Choose a unique value.`);
+        }
+        if (error.code === 'P2003') {
+          throw new BadRequestException('The selected category or brand is no longer available. Refresh the form and try again.');
+        }
+        if (error.code === 'P2025') {
+          throw new NotFoundException('Product not found');
+        }
+      }
+      throw error;
+    }
   }
 
   async uploadImages(productId: string, files: Express.Multer.File[]) {
@@ -291,5 +320,19 @@ export class ProductsService {
       where: { id },
       data: { deletedAt: new Date(), status: 'ARCHIVED' },
     });
+  }
+
+  async permanentDelete(id: string) {
+    const product = await this.prisma.product.findFirst({
+      where: { id },
+      select: { id: true, images: { select: { url: true } } },
+    });
+    if (!product) throw new NotFoundException('Product not found');
+    // Remove stored image files before deleting the record
+    for (const image of product.images) {
+      removeStoredImage(image.url);
+    }
+    await this.prisma.product.delete({ where: { id } });
+    return { deleted: true };
   }
 }

@@ -1,10 +1,10 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { API_V1 } from "@/lib/api";
-import { adminHeaders } from "@/lib/admin-api";
+import { adminFetch } from "@/lib/admin-api";
 
 type Payment = {
   id: string;
@@ -80,7 +80,7 @@ export default function PaymentDetailPage() {
     let active = true;
     async function loadPayment() {
       try {
-        const response = await fetch(`${API_V1}/payments/${id}`, { headers: adminHeaders(false) });
+        const response = await adminFetch(`${API_V1}/payments/${id}`);
         if (!response.ok) {
           const result = await response.json() as { message?: string | string[] };
           throw new Error(Array.isArray(result.message) ? result.message.join(", ") : result.message ?? "Could not load payment.");
@@ -104,9 +104,8 @@ export default function PaymentDetailPage() {
     setConfirmingPod(true);
     setNotice("");
     try {
-      const response = await fetch(`${API_V1}/payments/${payment.id}/confirm-pod`, {
+      const response = await adminFetch(`${API_V1}/payments/${payment.id}/confirm-pod`, {
         method: "PATCH",
-        headers: adminHeaders(false),
       });
       if (!response.ok) {
         const result = (await response.json()) as { message?: string | string[] };
@@ -116,9 +115,7 @@ export default function PaymentDetailPage() {
             : result.message ?? "Could not confirm Pay on Delivery payment.",
         );
       }
-      const reloaded = await fetch(`${API_V1}/payments/${payment.id}`, {
-        headers: adminHeaders(false),
-      });
+      const reloaded = await adminFetch(`${API_V1}/payments/${payment.id}`);
       if (reloaded.ok) {
         setPayment((await reloaded.json()) as Payment);
       }

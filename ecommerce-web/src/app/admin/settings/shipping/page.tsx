@@ -1,9 +1,9 @@
-"use client";
+﻿"use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Trash2, Plus } from "lucide-react";
 import { API_V1 } from "@/lib/api";
-import { adminHeaders } from "@/lib/admin-api";
+import { adminFetch } from "@/lib/admin-api";
 import { toast } from "@/lib/swal";
 
 type ShippingZone = {
@@ -28,8 +28,7 @@ export default function AdminShippingSettingsPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await fetch(`${API_V1}/shipping/config`, {
-        headers: adminHeaders(false),
+      const response = await adminFetch(`${API_V1}/shipping/config`, {
         cache: "no-store",
       });
       const data = (await response.json()) as ShippingZone[] | { message?: string | string[] };
@@ -61,7 +60,7 @@ export default function AdminShippingSettingsPage() {
     event.preventDefault();
     setBusy(true);
     try {
-      const response = await fetch(`${API_V1}/shipping/config`, { method: "PATCH", headers: adminHeaders(), body: JSON.stringify({ zones }) });
+      const response = await adminFetch(`${API_V1}/shipping/config`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ zones }) });
       const data = (await response.json()) as ShippingZone[] | { message?: string | string[] };
       if (!response.ok) {
         const msg = (data as { message?: string | string[] }).message;

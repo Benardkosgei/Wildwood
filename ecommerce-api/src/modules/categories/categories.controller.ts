@@ -14,9 +14,17 @@ export class CategoriesController {
     return this.categoriesService.create(createCategoryDto);
   }
 
+  /** Admin list — all categories regardless of product count. */
+  @Get('admin/all')
+  @UseGuards(AdminGuard)
+  findAllAdmin() {
+    return this.categoriesService.findAll();
+  }
+
+  /** Public list — only categories with at least one active product. */
   @Get()
   findAll() {
-    return this.categoriesService.findAll();
+    return this.categoriesService.findPublic();
   }
 
   @Get(':id')
