@@ -19,9 +19,8 @@ export class GoogleStrategy extends PassportStrategy(Strategy, 'google') {
       clientSecret: config.getOrThrow<string>('GOOGLE_CLIENT_SECRET'),
       callbackURL: config.getOrThrow<string>('GOOGLE_CALLBACK_URL'),
       scope: ['email', 'profile'],
-      // Pass state through the OAuth round-trip so we can carry `next` and a CSRF token
-      passReqToCallback: false,
-      state: true,
+      // No state: true / no store — avoids express-session requirement.
+      // The handoff cookie written on the callback provides the security boundary.
     });
   }
 

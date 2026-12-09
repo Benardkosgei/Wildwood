@@ -196,7 +196,7 @@ export class AuthController {
   async googleCallback(
     @Req() request: {
       user?: { googleId: string; email: string; firstName: string | null; lastName: string | null };
-      query?: { state?: string };
+      query?: { next?: string };
     },
     @Res() response: Response,
   ) {
@@ -207,17 +207,12 @@ export class AuthController {
       return response.redirect(`${frontendUrl}/login?error=google_failed`);
     }
 
-    // Decode the `next` path carried through OAuth state (Passport wraps our value in its own state object)
-    let nextPath = '/account';
-    try {
-      const rawState = request.query?.state;
-      if (rawState) {
-        const decoded = JSON.parse(Buffer.from(decodeURIComponent(String(rawState)), 'base64').toString('utf8')) as { next?: string };
-        if (typeof decoded.next === 'string' && decoded.next.startsWith('/')) {
-          nextPath = decoded.next;
-        }
-      }
-    } catch { /* ignore malformed state — fall back to /account */ }
+    // Read `next` from query param — passed via callbackURL on the initiating request
+    const rawNext = request.query?.next;
+    const nextPath =
+      typeof rawNext === 'string' && rawNext.startsWith('/') && !rawNext.startsWith('//')
+        ? rawNext
+        : '/account';
 
     let tokens: { accessToken: string; refreshToken: string };
     try {
@@ -227,14 +222,13 @@ export class AuthController {
     }
 
     // Set tokens in a short-lived HttpOnly cookie — never exposed in the URL or browser history.
-    // The Next.js /api/auth/google/session route reads and immediately clears this cookie.
     const handoff = Buffer.from(JSON.stringify({ accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, next: nextPath })).toString('base64');
     const isProduction = process.env.NODE_ENV === 'production';
     response.cookie('wildwood_oauth_handoff', handoff, {
       httpOnly: true,
       secure: isProduction,
       sameSite: isProduction ? 'none' : 'lax',
-      maxAge: 60 * 1000, // 60 seconds — just enough to complete the redirect
+      maxAge: 60 * 1000,
       path: '/',
     });
 

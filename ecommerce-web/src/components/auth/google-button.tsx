@@ -3,14 +3,9 @@
 import { API_V1 } from "@/lib/api";
 
 export function GoogleButton({ label = "Continue with Google", next }: { label?: string; next?: string }) {
-  // Encode `next` into the OAuth state so it survives the Google round-trip.
-  // Passport wraps our state in its own envelope on the callback.
-  const state = next
-    ? Buffer.from(JSON.stringify({ next })).toString("base64")
-    : undefined;
-
+  // Pass `next` as a plain query param — the backend callback reads it directly.
   const url = new URL(`${API_V1}/auth/google`);
-  if (state) url.searchParams.set("state", state);
+  if (next && next !== "/account") url.searchParams.set("next", next);
 
   return (
     <a
