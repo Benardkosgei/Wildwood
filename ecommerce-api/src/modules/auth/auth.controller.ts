@@ -204,10 +204,11 @@ export class AuthController {
 
     const profile = request.user;
     if (!profile?.email) {
+      // Log what we received so the problem is diagnosable from server logs
+      console.error('[Google OAuth] Callback reached but profile has no email. profile:', JSON.stringify(profile ?? null));
       return response.redirect(`${frontendUrl}/login?error=google_failed`);
     }
 
-    // Read `next` from query param — passed via callbackURL on the initiating request
     const rawNext = request.query?.next;
     const nextPath =
       typeof rawNext === 'string' && rawNext.startsWith('/') && !rawNext.startsWith('//')
@@ -217,11 +218,11 @@ export class AuthController {
     let tokens: { accessToken: string; refreshToken: string };
     try {
       tokens = await this.authService.googleAuth(profile);
-    } catch {
+    } catch (err) {
+      console.error('[Google OAuth] googleAuth failed:', err instanceof Error ? err.message : err);
       return response.redirect(`${frontendUrl}/login?error=google_failed`);
     }
 
-    // Set tokens in a short-lived HttpOnly cookie — never exposed in the URL or browser history.
     const handoff = Buffer.from(JSON.stringify({ accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, next: nextPath })).toString('base64');
     const isProduction = process.env.NODE_ENV === 'production';
     response.cookie('wildwood_oauth_handoff', handoff, {
