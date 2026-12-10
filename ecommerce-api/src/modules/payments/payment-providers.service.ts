@@ -86,8 +86,8 @@ export class PaymentProvidersService {
       normalized = `254${digits}`;
     // +2547xxxxxxxx or +2541xxxxxxxx already stripped of +, check for 2540... format too
     } else if (/^2540[17]\d{8}$/.test(digits)) {
-      // e.g. 25407xxxxxxxx (13 digits) — drop the extra 0
-      normalized = `254${digits.slice(4)}`;
+      // e.g. 25407xxxxxxxx (13 digits) — strip the extra leading 0: 254 + 0712... → 254712...
+      normalized = `254${digits.slice(3).replace(/^0/, '')}`;
     }
     // else: already in 254[17]xxxxxxxx format or invalid — fall through to validation
 
@@ -148,7 +148,7 @@ export class PaymentProvidersService {
       Password: password,
       Timestamp: timestamp,
       TransactionType: 'CustomerPayBillOnline',
-      Amount: Math.max(1, Math.ceil(input.amount)),
+      Amount: Math.max(1, Math.round(input.amount)),
       PartyA: normalizedPhone,
       PartyB: shortcode,
       PhoneNumber: normalizedPhone,
@@ -285,6 +285,75 @@ export class PaymentProvidersService {
       payment_intent?: string | null;
       metadata?: Record<string, string>;
     };
+  }
+
+  /**
+   * Query Daraja STK Push transaction status to reconcile payments whose
+   * callback was never received. Returns the result code (0 = success) or
+   * null when the query itself fails (network error, not-yet-processed, etc.).
+   */
+  async queryMpesaStkStatus(checkoutRequestId: string): Promise<{ resultCode: number; resultDesc: string; receiptNumber?: string } | null> {
+    if (!this.isMpesaConfigured()) return null;
+
+    const consumerKey = process.env.MPESA_CONSUMER_KEY!.trim();
+    const consumerSecret = process.env.MPESA_CONSUMER_SECRET!.trim();
+    const shortcode = process.env.MPESA_SHORTCODE!.trim();
+    const passkey = process.env.MPESA_PASSKEY!.trim();
+    const baseUrl =
+      process.env.MPESA_ENV?.trim().toLowerCase() === 'production'
+        ? 'https://api.safaricom.co.ke'
+        : 'https://sandbox.safaricom.co.ke';
+
+    try {
+      const authToken = Buffer.from(`${consumerKey}:${consumerSecret}`).toString('base64');
+      const oauthResponse = await fetch(
+        `${baseUrl}/oauth/v1/generate?grant_type=client_credentials`,
+        { headers: { Authorization: `Basic ${authToken}` } },
+      );
+      if (!oauthResponse.ok) return null;
+      const oauthData = (await oauthResponse.json()) as { access_token?: string };
+      if (!oauthData.access_token) return null;
+
+      const timestamp = this.mpesaTimestamp();
+      const password = Buffer.from(`${shortcode}${passkey}${timestamp}`).toString('base64');
+
+      const queryResponse = await fetch(`${baseUrl}/mpesa/stkpushquery/v1/query`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${oauthData.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          BusinessShortCode: shortcode,
+          Password: password,
+          Timestamp: timestamp,
+          CheckoutRequestID: checkoutRequestId,
+        }),
+      });
+
+      if (!queryResponse.ok) return null;
+      const result = (await queryResponse.json()) as {
+        ResultCode?: string | number;
+        ResultDesc?: string;
+        CallbackMetadata?: { Item?: Array<{ Name?: string; Value?: unknown }> };
+      };
+
+      const resultCode = Number(result.ResultCode ?? -1);
+      if (!Number.isFinite(resultCode)) return null;
+
+      const receiptNumber = result.CallbackMetadata?.Item?.find(
+        (item) => item.Name === 'MpesaReceiptNumber',
+      )?.Value as string | undefined;
+
+      return {
+        resultCode,
+        resultDesc: result.ResultDesc ?? '',
+        receiptNumber,
+      };
+    } catch (err) {
+      this.logger.warn(`queryMpesaStkStatus failed for ${checkoutRequestId}: ${err instanceof Error ? err.message : err}`);
+      return null;
+    }
   }
 
   verifyStripeWebhookSignature(rawBody: Buffer, signatureHeader: string | undefined): boolean {

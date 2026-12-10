@@ -531,6 +531,21 @@ export class CheckoutService {
     }
 
     if (payment.channel === 'MPESA') {
+      // Rate-limit: max 3 STK resends per payment per hour
+      const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+      const recentAttempts = await this.prisma.paymentAttempt.count({
+        where: {
+          paymentId: payment.id,
+          status: { in: ['STK_SENT', 'STK_RESENT'] },
+          createdAt: { gte: oneHourAgo },
+        },
+      });
+      if (recentAttempts >= 3) {
+        throw new BadRequestException(
+          'Too many M-Pesa prompts sent. Please wait a few minutes before trying again.',
+        );
+      }
+
       const storedPayload = (payment.providerPayload as { mpesaPhone?: string } | null) ?? {};
       const phoneInput = dto.mpesaPhone?.trim() || storedPayload.mpesaPhone;
       if (!phoneInput) {
@@ -873,7 +888,88 @@ export class CheckoutService {
   }
 
   /**
-   * Fix 2 - Expire abandoned PENDING_PAYMENT orders every 10 minutes.
+   * Every 5 minutes, query Daraja for MPESA payments that have been PENDING
+   * for more than 2 minutes but have not yet received a callback. This handles
+   * the case where Safaricom's callback is lost or delayed.
+   */
+  @Cron(CronExpression.EVERY_5_MINUTES)
+  async reconcilePendingMpesaPayments() {
+    if (!this.providers.isMpesaConfigured()) return;
+
+    const cutoff = new Date(Date.now() - 2 * 60 * 1000);   // older than 2 min
+    const horizon = new Date(Date.now() - 30 * 60 * 1000); // not older than 30 min (cron will expire those)
+
+    const pendingPayments = await this.prisma.payment.findMany({
+      where: {
+        channel: 'MPESA',
+        status: { in: ['PENDING', 'INITIATED'] },
+        updatedAt: { lt: cutoff, gte: horizon },
+        providerReference: { not: null },
+      },
+      select: { id: true, orderId: true, status: true, providerReference: true },
+      take: 20,
+    });
+
+    if (pendingPayments.length === 0) return;
+    this.logger.log(`Reconciling ${pendingPayments.length} pending M-Pesa payment(s) via Daraja query`);
+
+    for (const payment of pendingPayments) {
+      if (!payment.providerReference) continue;
+      try {
+        const result = await this.providers.queryMpesaStkStatus(payment.providerReference);
+        if (!result) continue; // query failed or Daraja not ready yet
+
+        const succeeded = result.resultCode === 0;
+        const cancelled = result.resultCode === 1032;
+        if (!succeeded && !cancelled) continue; // still processing or unknown
+
+        const nextStatus = succeeded ? 'SUCCESSFUL' : 'CANCELLED';
+
+        await this.prisma.$transaction(async (tx) => {
+          if (payment.status !== 'SUCCESSFUL') {
+            await tx.payment.update({
+              where: { id: payment.id },
+              data: {
+                status: nextStatus,
+                ...(succeeded && result.receiptNumber ? { providerReference: result.receiptNumber } : {}),
+                attempts: {
+                  create: {
+                    channel: 'MPESA',
+                    status: nextStatus,
+                    payload: {
+                      resultCode: result.resultCode,
+                      resultDesc: result.resultDesc,
+                      receipt: result.receiptNumber ?? null,
+                      source: 'daraja_query',
+                    },
+                  },
+                },
+              },
+            });
+
+            await tx.paymentWebhookEvent.create({
+              data: {
+                paymentId: payment.id,
+                eventKey: `mpesa:query:${payment.providerReference}:${result.resultCode}`,
+                signatureValid: true,
+                payload: result as unknown as import('@prisma/client').Prisma.InputJsonValue,
+                processedAt: new Date(),
+              },
+            });
+
+            if (succeeded) {
+              await this.reconcileOrderStatus(tx, payment.orderId, 'M-Pesa payment confirmed via Daraja query');
+            }
+          }
+        });
+      } catch (err) {
+        this.logger.error(`Failed to reconcile M-Pesa payment ${payment.id}`, err instanceof Error ? err.stack : err);
+      }
+    }
+  }
+
+  /**
+   * Expire abandoned PENDING_PAYMENT orders every 10 minutes.
    * Orders older than PENDING_ORDER_TTL_MINUTES (default 30) that have never
    * received a successful payment are cancelled and their stock reservations released.
    */
@@ -974,15 +1070,25 @@ export class CheckoutService {
     });
     for (const item of items) {
       if (item.variantId) {
+        // Variant stock is denormalized — always safe to increment back
         await tx.productVariant.updateMany({
           where: { id: item.variantId },
           data: { stockQuantity: { increment: item.quantity } },
         });
       } else {
-        await tx.product.updateMany({
-          where: { id: item.productId },
-          data: { stockQuantity: { increment: item.quantity } },
-        });
+        // For products without variants, only increment the denormalized stockQuantity
+        // when the product has NO inventory records. If it does have inventory rows,
+        // decrementStock already recomputed stockQuantity from the inventory sum —
+        // incrementing again here would inflate the displayed stock.
+        const hasInventory = await tx.inventory.count({ where: { productId: item.productId } });
+        if (hasInventory === 0) {
+          await tx.product.updateMany({
+            where: { id: item.productId },
+            data: { stockQuantity: { increment: item.quantity } },
+          });
+        }
+        // When hasInventory > 0, decrementStock already synced product.stockQuantity
+        // from the inventory sum — no further action needed here.
       }
     }
   }
@@ -1102,6 +1208,9 @@ export class CheckoutService {
     });
     if (!order || order.payments.length === 0) return;
 
+    // If a successful payment arrives for a CANCELLED order (e.g. webhook delayed
+    // past the cron TTL), re-open the order to PAYMENT_CONFIRMED so inventory
+    // is correctly decremented and the customer's payment is not silently lost.
     const allPaid = order.payments.every((p) => p.status === 'SUCCESSFUL');
     const allOnlinePaidAndRestPod = order.payments.every(
       (p) => p.status === 'SUCCESSFUL' || p.channel === 'PAY_ON_DELIVERY',
@@ -1112,6 +1221,10 @@ export class CheckoutService {
       nextStatus = 'PAYMENT_CONFIRMED';
     } else if (allPaid && order.status === 'PROCESSING') {
       nextStatus = 'PAYMENT_CONFIRMED';
+    } else if (allPaid && order.status === 'CANCELLED') {
+      // Late payment: re-open this order and confirm payment
+      nextStatus = 'PAYMENT_CONFIRMED';
+      this.logger.warn(`Order ${order.orderNumber} was CANCELLED but a successful payment arrived — re-opening to PAYMENT_CONFIRMED`);
     } else if (!allPaid && allOnlinePaidAndRestPod && order.status === 'PENDING_PAYMENT') {
       nextStatus = 'PROCESSING';
     }

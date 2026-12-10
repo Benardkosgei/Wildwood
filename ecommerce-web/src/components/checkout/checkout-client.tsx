@@ -18,7 +18,7 @@ function normalizeMpesaPhone(raw: string): string {
   const digits = raw.replace(/[\s\-().]/g, "").replace(/^\+/, "");
   if (/^0[17]\d{8}$/.test(digits)) return `254${digits.slice(1)}`;
   if (/^[17]\d{8}$/.test(digits))  return `254${digits}`;
-  if (/^2540[17]\d{8}$/.test(digits)) return `254${digits.slice(4)}`;
+  if (/^2540[17]\d{8}$/.test(digits)) return `254${digits.slice(3).replace(/^0/, "")}`;
   return digits;
 }
 
@@ -242,7 +242,10 @@ export function CheckoutClient({ initialCustomer, savedAddresses }: CheckoutClie
         message?: string | string[];
         order?: { orderNumber: string };
         orderViewToken?: string;
-        nextActions?: { card?: { checkoutUrl: string | null; simulated: boolean } };
+        nextActions?: {
+          card?: { checkoutUrl: string | null; simulated: boolean };
+          mpesa?: { paymentId: string; simulated: boolean; message: string };
+        };
       };
       if (!response.ok || !data.order || !data.orderViewToken) {
         const msg = Array.isArray(data.message) ? data.message.join(", ") : data.message;
@@ -255,6 +258,11 @@ export function CheckoutClient({ initialCustomer, savedAddresses }: CheckoutClie
       if (!splitMode && singleMethod === "CARD" && data.nextActions?.card?.checkoutUrl) {
         window.location.assign(data.nextActions.card.checkoutUrl);
         return;
+      }
+      // Show the STK push message briefly before navigating so the user knows to check their phone
+      if (data.nextActions?.mpesa?.message) {
+        void toast("info", "Check your phone", data.nextActions.mpesa.message);
+        await new Promise((resolve) => setTimeout(resolve, 1800));
       }
       router.push(`/checkout/status?order=${encodeURIComponent(data.order.orderNumber)}&token=${encodeURIComponent(data.orderViewToken)}`);
     } catch (reason) {
