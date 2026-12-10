@@ -1,11 +1,12 @@
 import {
-  Body,
   Controller,
   Delete,
   Get,
   Param,
   Patch,
   Post,
+  Body,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
@@ -28,11 +29,21 @@ export class QuoteRequestsController {
     return this.quoteRequestsService.create(dto);
   }
 
-  /** Admin: list all quote requests. */
+  /** Admin: list quote requests with optional search, status filter and pagination. */
   @Get()
   @UseGuards(AdminGuard)
-  findAll() {
-    return this.quoteRequestsService.findAll();
+  findAll(
+    @Query('q') q?: string,
+    @Query('status') status?: string,
+    @Query('take') take?: string,
+    @Query('skip') skip?: string,
+  ) {
+    return this.quoteRequestsService.findAll(
+      q,
+      status,
+      take !== undefined ? parseInt(take, 10) : undefined,
+      skip !== undefined ? parseInt(skip, 10) : undefined,
+    );
   }
 
   /** Admin: update status / add internal note. */

@@ -20,12 +20,12 @@ export function StoreBrandLink({
     : null;
 
   return (
-    <Link href="/" aria-label={`${storeName} home`} className={`inline-flex items-center border gap-3 font-bold tracking-tight ${className}`}>
+    <Link href="/" aria-label={`${storeName} home`} className={`inline-flex items-center gap-3 font-bold tracking-tight ${className}`}>
       {logoUrl ? (
         <span
           role="img"
           aria-label={`${storeName} logo`}
-          className="h-12 w-24 shrink-0 bg-contain bg-center bg-no-repeat sm:h-14 sm:w-36"
+          className="h-14 w-27 shrink-0 bg-contain bg-no-repeat sm:h-14 sm:w-36"
           style={{ backgroundImage: `url("${logoUrl}")` }}
         />
       ) : (

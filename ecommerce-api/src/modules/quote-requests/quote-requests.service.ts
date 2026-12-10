@@ -136,15 +136,67 @@ export class QuoteRequestsService {
     return { message: 'Your quote request has been received.' };
   }
 
-  /** Admin: list all quote requests, newest first. */
-  findAll() {
-    return this.prisma.quoteRequest.findMany({
-      orderBy: { createdAt: 'desc' },
-      take: 500,
-      include: {
-        product: { select: { name: true, sku: true, slug: true } },
-      },
-    });
+  /** Admin: list quote requests with optional search, status filter and pagination. */
+  async findAll(query?: string, status?: string, take?: number, skip?: number) {
+    const validStatuses = ['PENDING', 'REPLIED', 'CLOSED'];
+    const resolvedStatus = status && validStatuses.includes(status) ? status : undefined;
+    const limitedTake = Math.min(take ?? 50, 200);
+    const resolvedSkip = skip ?? 0;
+    const term = query?.trim();
+
+    const [items, total] = await Promise.all([
+      this.prisma.quoteRequest.findMany({
+        where: {
+          ...(resolvedStatus ? { status: resolvedStatus } : {}),
+          ...(term
+            ? {
+                OR: [
+                  { customerName: { contains: term, mode: 'insensitive' } },
+                  { customerEmail: { contains: term, mode: 'insensitive' } },
+                  { customerPhone: { contains: term, mode: 'insensitive' } },
+                  { product: { is: { name: { contains: term, mode: 'insensitive' } } } },
+                  { product: { is: { sku: { contains: term, mode: 'insensitive' } } } },
+                ],
+              }
+            : {}),
+        },
+        orderBy: { createdAt: 'desc' },
+        take: limitedTake,
+        skip: resolvedSkip,
+        include: {
+          product: {
+            select: {
+              name: true,
+              sku: true,
+              slug: true,
+              images: {
+                take: 1,
+                orderBy: { sortOrder: 'asc' },
+                select: { url: true, altText: true },
+              },
+            },
+          },
+        },
+      }),
+      this.prisma.quoteRequest.count({
+        where: {
+          ...(resolvedStatus ? { status: resolvedStatus } : {}),
+          ...(term
+            ? {
+                OR: [
+                  { customerName: { contains: term, mode: 'insensitive' } },
+                  { customerEmail: { contains: term, mode: 'insensitive' } },
+                  { customerPhone: { contains: term, mode: 'insensitive' } },
+                  { product: { is: { name: { contains: term, mode: 'insensitive' } } } },
+                  { product: { is: { sku: { contains: term, mode: 'insensitive' } } } },
+                ],
+              }
+            : {}),
+        },
+      }),
+    ]);
+
+    return { items, total, take: limitedTake, skip: resolvedSkip };
   }
 
   /** Admin: update status or add an internal note. */

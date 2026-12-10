@@ -1,13 +1,15 @@
 ﻿"use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Mail, Trash2, MessageSquare, ChevronDown } from "lucide-react";
-import { API_V1 } from "@/lib/api";
+import Image from "next/image";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Mail, Trash2, ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
+import type { ColumnDef } from "@tanstack/react-table";
+import { API_V1, mediaUrl } from "@/lib/api";
 import { adminFetch } from "@/lib/admin-api";
+import { DataTable } from "@/components/admin/data-table";
 
 type QuoteStatus = "PENDING" | "REPLIED" | "CLOSED";
 
-/** Shape returned by the new QuoteRequest model endpoint. */
 type QuoteRequest = {
   id: string;
   createdAt: string;
@@ -19,48 +21,20 @@ type QuoteRequest = {
   customerPhone: string | null;
   quantity: number;
   message: string | null;
-  product: { name: string; sku: string; slug: string } | null;
-};
-
-/**
- * Legacy shape returned by the old AuditLog-based endpoint.
- * Kept so the page degrades gracefully if the server hasn't restarted yet.
- */
-type LegacyQuoteRow = {
-  id: string;
-  createdAt: string;
-  metadata?: {
-    productName?: string;
-    productSku?: string;
-    customerName?: string;
-    customerEmail?: string;
-    customerPhone?: string | null;
-    quantity?: number;
-    message?: string | null;
+  product: {
+    name: string;
+    sku: string;
+    slug: string;
+    images: { url: string; altText: string | null }[];
   } | null;
 };
 
-/** Normalise either shape into a consistent QuoteRequest object. */
-function normalise(row: QuoteRequest | LegacyQuoteRow): QuoteRequest {
-  if ("status" in row && row.status) return row as QuoteRequest;
-  // Legacy AuditLog row
-  const m = (row as LegacyQuoteRow).metadata ?? {};
-  return {
-    id: row.id,
-    createdAt: row.createdAt,
-    status: "PENDING",
-    adminNote: null,
-    repliedAt: null,
-    customerName:  m.customerName  ?? "—",
-    customerEmail: m.customerEmail ?? "—",
-    customerPhone: m.customerPhone ?? null,
-    quantity:      m.quantity      ?? 0,
-    message:       m.message       ?? null,
-    product: m.productName
-      ? { name: m.productName, sku: m.productSku ?? "", slug: "" }
-      : null,
-  };
-}
+type ApiResponse = {
+  items: QuoteRequest[];
+  total: number;
+  take: number;
+  skip: number;
+};
 
 const STATUS_STYLES: Record<QuoteStatus, string> = {
   PENDING: "bg-[#fff9eb] text-[#765b24]",
@@ -68,33 +42,255 @@ const STATUS_STYLES: Record<QuoteStatus, string> = {
   CLOSED:  "bg-[#edf1e9] text-[#536154]",
 };
 
-function statusLabel(s: QuoteStatus | undefined): string {
-  if (!s) return "Pending";
+const PAGE_SIZE = 25;
+
+function statusLabel(s: QuoteStatus) {
   return s.charAt(0) + s.slice(1).toLowerCase();
 }
 
+// ── Detail drawer ────────────────────────────────────────────────────────────
+function QuoteDrawer({
+  quote,
+  onClose,
+  onUpdated,
+  onDeleted,
+}: {
+  quote: QuoteRequest;
+  onClose: () => void;
+  onUpdated: (q: QuoteRequest) => void;
+  onDeleted: (id: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState(quote.adminNote ?? "");
+  const [noteSaved, setNoteSaved] = useState(false);
+
+  async function updateStatus(status: QuoteStatus) {
+    setBusy(true);
+    try {
+      const res = await adminFetch(`${API_V1}/quote-requests/${quote.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      if (!res.ok) throw new Error("Could not update status.");
+      onUpdated({ ...quote, ...((await res.json()) as QuoteRequest) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveNote() {
+    setBusy(true);
+    try {
+      const res = await adminFetch(`${API_V1}/quote-requests/${quote.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ adminNote: note }),
+      });
+      if (!res.ok) throw new Error("Could not save note.");
+      onUpdated({ ...quote, ...((await res.json()) as QuoteRequest) });
+      setNoteSaved(true);
+      setTimeout(() => setNoteSaved(false), 2000);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteQuote() {
+    if (!confirm("Delete this quote request? This cannot be undone.")) return;
+    setBusy(true);
+    try {
+      const res = await adminFetch(`${API_V1}/quote-requests/${quote.id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Could not delete.");
+      onDeleted(quote.id);
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const img = quote.product?.images?.[0];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-end" aria-modal="true" role="dialog">
+      {/* Backdrop */}
+      <button
+        type="button"
+        className="absolute inset-0 bg-[#172117]/30 backdrop-blur-[2px]"
+        onClick={onClose}
+        aria-label="Close"
+      />
+
+      {/* Panel */}
+      <aside className="relative z-10 flex h-full w-full max-w-[520px] flex-col bg-white shadow-2xl">
+        {/* Header */}
+        <div className="flex items-start gap-4 border-b border-[#edf0ea] px-6 py-5">
+          {img ? (
+            <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-[#dfe4dc] bg-[#edf1e9]">
+              <Image
+                src={mediaUrl(img.url)}
+                alt={img.altText ?? quote.product?.name ?? ""}
+                fill unoptimized sizes="56px"
+                className="object-cover"
+              />
+            </div>
+          ) : (
+            <div className="h-14 w-14 shrink-0 rounded-xl border border-[#dfe4dc] bg-[#edf1e9]" />
+          )}
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-bold text-[#172117]">
+              {quote.product?.name ?? "Unknown product"}
+            </p>
+            <p className="mt-0.5 text-xs text-[#718071]">
+              SKU {quote.product?.sku ?? "—"} · Qty {quote.quantity}
+            </p>
+            <span className={`mt-1.5 inline-block rounded-full px-2.5 py-0.5 text-xs font-bold ${STATUS_STYLES[quote.status]}`}>
+              {statusLabel(quote.status)}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="shrink-0 rounded-lg p-1.5 text-[#9aaa9a] hover:bg-[#f0f3ed] hover:text-[#172117]"
+            aria-label="Close panel"
+          >
+            ✕
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+
+          {/* Customer */}
+          <section>
+            <h3 className="text-xs font-bold uppercase tracking-[.1em] text-[#718071]">Customer</h3>
+            <dl className="mt-3 grid grid-cols-[80px_1fr] gap-y-2 text-sm">
+              <dt className="text-[#9aaa9a]">Name</dt>
+              <dd className="font-semibold">{quote.customerName}</dd>
+              <dt className="text-[#9aaa9a]">Email</dt>
+              <dd>
+                <a href={`mailto:${quote.customerEmail}?subject=Re: Quote for ${quote.product?.name ?? "your enquiry"}`}
+                  className="font-semibold text-[#173f35] underline underline-offset-2 break-all">
+                  {quote.customerEmail}
+                </a>
+              </dd>
+              {quote.customerPhone && (
+                <>
+                  <dt className="text-[#9aaa9a]">Phone</dt>
+                  <dd>{quote.customerPhone}</dd>
+                </>
+              )}
+              <dt className="text-[#9aaa9a]">Date</dt>
+              <dd className="text-[#536154]">
+                {new Date(quote.createdAt).toLocaleString("en-KE", {
+                  day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+                })}
+              </dd>
+            </dl>
+          </section>
+
+          {/* Message */}
+          {quote.message && (
+            <section>
+              <h3 className="text-xs font-bold uppercase tracking-[.1em] text-[#718071]">Message</h3>
+              <p className="mt-2 whitespace-pre-line rounded-xl bg-[#f7f8f4] p-3 text-sm text-[#536154]">
+                {quote.message}
+              </p>
+            </section>
+          )}
+
+          {/* Status */}
+          <section>
+            <h3 className="text-xs font-bold uppercase tracking-[.1em] text-[#718071]">Status</h3>
+            <div className="mt-2 flex gap-2">
+              {(["PENDING", "REPLIED", "CLOSED"] as QuoteStatus[]).map((s) => (
+                <button key={s} type="button" disabled={busy || quote.status === s}
+                  onClick={() => void updateStatus(s)}
+                  className={[
+                    "rounded-full border px-3 py-1.5 text-xs font-bold transition disabled:cursor-default",
+                    quote.status === s
+                      ? `${STATUS_STYLES[s]} border-transparent`
+                      : "border-[#dfe4dc] text-[#536154] hover:border-[#173f35] disabled:opacity-50",
+                  ].join(" ")}>
+                  {statusLabel(s)}
+                </button>
+              ))}
+            </div>
+          </section>
+
+          {/* Internal note */}
+          <section>
+            <label htmlFor="drawer-note" className="text-xs font-bold uppercase tracking-[.1em] text-[#718071]">
+              Internal note
+            </label>
+            <textarea id="drawer-note" rows={4} value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="Add an internal note…"
+              className="mt-2 w-full resize-y rounded-xl border border-[#dfe4dc] px-3 py-2 text-sm outline-none focus:border-[#173f35]"
+            />
+            <button type="button" disabled={busy} onClick={() => void saveNote()}
+              className="mt-2 rounded-full border border-[#173f35] px-3 py-1.5 text-xs font-bold text-[#173f35] transition hover:bg-[#f4f8f3] disabled:opacity-60">
+              {noteSaved ? "Saved ✓" : busy ? "Saving…" : "Save note"}
+            </button>
+          </section>
+        </div>
+
+        {/* Footer actions */}
+        <div className="flex flex-wrap items-center gap-2 border-t border-[#edf0ea] px-6 py-4">
+          <a href={`mailto:${quote.customerEmail}?subject=Re: Quote for ${quote.product?.name ?? "your enquiry"}`}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#173f35] px-4 py-2 text-xs font-bold text-white hover:bg-[#245b4d]">
+            <Mail size={13} />
+            Reply by email
+          </a>
+          {quote.product?.slug && (
+            <a href={`/products/${encodeURIComponent(quote.product.slug)}`}
+              target="_blank" rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#dfe4dc] px-4 py-2 text-xs font-bold text-[#536154] hover:border-[#173f35] hover:text-[#173f35]">
+              <ExternalLink size={13} />
+              View product
+            </a>
+          )}
+          <button type="button" disabled={busy} onClick={() => void deleteQuote()}
+            className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-red-200 px-4 py-2 text-xs font-bold text-red-600 hover:bg-red-50 disabled:opacity-60">
+            <Trash2 size={13} />
+            Delete
+          </button>
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+// ── Main page ────────────────────────────────────────────────────────────────
 export default function AdminQuoteRequestsPage() {
   const [quotes, setQuotes]       = useState<QuoteRequest[]>([]);
+  const [total, setTotal]         = useState(0);
   const [loading, setLoading]     = useState(true);
   const [notice, setNotice]       = useState("");
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [busyId, setBusyId]       = useState<string | null>(null);
-  const [noteValues, setNoteValues] = useState<Record<string, string>>({});
-  const noteRefs = useRef<Record<string, string>>({});
+  const [selected, setSelected]   = useState<QuoteRequest | null>(null);
+  const [statusFilter, setStatusFilter] = useState<QuoteStatus | "ALL">("ALL");
+  const [skip, setSkip]           = useState(0);
 
-  const load = useCallback(async () => {
+  // DataTable has its own search input but we drive server-side search separately
+  const [search, setSearch]       = useState("");
+  const searchRef                 = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const load = useCallback(async (q: string, status: QuoteStatus | "ALL", offset: number) => {
     setLoading(true);
     setNotice("");
     try {
-      const res = await adminFetch(`${API_V1}/quote-requests`, {
-        cache: "no-store",
+      const params = new URLSearchParams({
+        take: String(PAGE_SIZE),
+        skip: String(offset),
       });
-      if (!res.ok) {
-        const d = (await res.json()) as { message?: string | string[] };
-        throw new Error(Array.isArray(d.message) ? d.message.join(", ") : (d.message ?? "Could not load quote requests."));
-      }
-      const data = (await res.json()) as (QuoteRequest | LegacyQuoteRow)[];
-      setQuotes(Array.isArray(data) ? data.map(normalise) : []);
+      if (q.trim()) params.set("q", q.trim());
+      if (status !== "ALL") params.set("status", status);
+
+      const res = await adminFetch(`${API_V1}/quote-requests?${params.toString()}`);
+      if (!res.ok) throw new Error("Could not load quote requests.");
+      const data = (await res.json()) as ApiResponse;
+      setQuotes(data.items);
+      setTotal(data.total);
     } catch (e) {
       setNotice(e instanceof Error ? e.message : "Could not load quote requests.");
     } finally {
@@ -102,70 +298,119 @@ export default function AdminQuoteRequestsPage() {
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  // Initial load and when filters change
+  useEffect(() => { void load(search, statusFilter, skip); }, [load, statusFilter, skip]);
 
-  async function updateStatus(id: string, status: QuoteStatus) {
-    setBusyId(id);
-    try {
-      const res = await adminFetch(`${API_V1}/quote-requests/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status }),
-      });
-      if (!res.ok) throw new Error("Could not update status.");
-      const updated = (await res.json()) as QuoteRequest;
-      setQuotes((prev) => prev.map((q) => q.id === id ? { ...q, ...updated } : q));
-    } catch (e) {
-      setNotice(e instanceof Error ? e.message : "Could not update status.");
-    } finally {
-      setBusyId(null);
-    }
+  // Debounced search
+  function handleSearch(value: string) {
+    setSearch(value);
+    setSkip(0);
+    if (searchRef.current) clearTimeout(searchRef.current);
+    searchRef.current = setTimeout(() => void load(value, statusFilter, 0), 350);
   }
 
-  async function saveNote(id: string) {
-    const note = noteValues[id] ?? "";
-    setBusyId(id);
-    try {
-      const res = await adminFetch(`${API_V1}/quote-requests/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ adminNote: note }),
-      });
-      if (!res.ok) throw new Error("Could not save note.");
-      const updated = (await res.json()) as QuoteRequest;
-      setQuotes((prev) => prev.map((q) => q.id === id ? { ...q, ...updated } : q));
-    } catch (e) {
-      setNotice(e instanceof Error ? e.message : "Could not save note.");
-    } finally {
-      setBusyId(null);
-    }
+  function handleStatusFilter(value: QuoteStatus | "ALL") {
+    setStatusFilter(value);
+    setSkip(0);
   }
 
-  async function deleteQuote(id: string) {
-    if (!confirm("Delete this quote request? This cannot be undone.")) return;
-    setBusyId(id);
-    try {
-      const res = await adminFetch(`${API_V1}/quote-requests/${id}`, {
-        method: "DELETE",
-      });
-      if (!res.ok) throw new Error("Could not delete quote request.");
-      setQuotes((prev) => prev.filter((q) => q.id !== id));
-      if (expandedId === id) setExpandedId(null);
-    } catch (e) {
-      setNotice(e instanceof Error ? e.message : "Could not delete quote request.");
-    } finally {
-      setBusyId(null);
-    }
-  }
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const currentPage = Math.floor(skip / PAGE_SIZE) + 1;
 
   const pending = quotes.filter((q) => q.status === "PENDING").length;
 
-  return (
-    <div className="mx-auto max-w-[1100px] px-5 py-8 lg:px-8">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+  const columns: ColumnDef<QuoteRequest>[] = useMemo(() => [
+    {
+      id: "product",
+      header: "Product",
+      enableSorting: false,
+      accessorFn: (row) => row.product?.name ?? "",
+      cell: ({ row }) => {
+        const img = row.original.product?.images?.[0];
+        return (
+          <div className="flex items-center gap-3">
+            <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-[#dfe4dc] bg-[#edf1e9]">
+              {img ? (
+                <Image src={mediaUrl(img.url)} alt={img.altText ?? row.original.product?.name ?? ""} fill unoptimized sizes="40px" className="object-cover" />
+              ) : (
+                <span className="flex h-full items-center justify-center text-[9px] font-bold text-[#9aaa9a]">—</span>
+              )}
+            </div>
+            <div className="min-w-0">
+              <p className="truncate font-semibold text-[#172117]">{row.original.product?.name ?? "—"}</p>
+              <p className="text-xs text-[#9aaa9a]">{row.original.product?.sku ?? ""}</p>
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      id: "customer",
+      header: "Customer",
+      enableSorting: false,
+      accessorFn: (row) => `${row.customerName} ${row.customerEmail}`,
+      cell: ({ row }) => (
         <div>
-          <p className="text-sm font-bold text-[#718071]">Sales enquiries</p>
-          <h1 className="mt-1 text-3xl font-bold">
+          <p className="font-semibold">{row.original.customerName}</p>
+          <p className="text-xs text-[#718071]">{row.original.customerEmail}</p>
+          {row.original.customerPhone && (
+            <p className="text-xs text-[#9aaa9a]">{row.original.customerPhone}</p>
+          )}
+        </div>
+      ),
+    },
+    {
+      accessorKey: "quantity",
+      header: "Qty",
+      cell: (info) => <span className="font-bold">{info.getValue<number>()}</span>,
+    },
+    {
+      accessorKey: "status",
+      header: "Status",
+      cell: (info) => {
+        const s = info.getValue<QuoteStatus>();
+        return (
+          <span className={`inline-block rounded-full px-2.5 py-1 text-xs font-bold ${STATUS_STYLES[s]}`}>
+            {statusLabel(s)}
+          </span>
+        );
+      },
+    },
+    {
+      accessorKey: "createdAt",
+      header: "Date",
+      accessorFn: (row) => new Date(row.createdAt).getTime(),
+      cell: ({ row }) => (
+        <span className="whitespace-nowrap text-sm text-[#536154]">
+          {new Date(row.original.createdAt).toLocaleDateString("en-KE", {
+            day: "numeric", month: "short", year: "numeric",
+          })}
+        </span>
+      ),
+    },
+    {
+      id: "actions",
+      header: "",
+      enableSorting: false,
+      cell: ({ row }) => (
+        <button
+          type="button"
+          onClick={() => setSelected(row.original)}
+          className="rounded-full border border-[#dfe4dc] px-3 py-1.5 text-xs font-semibold text-[#536154] hover:border-[#173f35] hover:text-[#173f35]"
+        >
+          View
+        </button>
+      ),
+    },
+  ], []);
+
+  return (
+    <div className="mx-auto max-w-[1500px] px-5 py-8 lg:px-8">
+      {/* Header */}
+      <p className="text-sm font-bold text-[#718071]">Sales enquiries</p>
+      <div className="mt-1 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-bold">
             Quote requests
             {pending > 0 && (
               <span className="ml-3 inline-block rounded-full bg-[#fff9eb] px-3 py-1 text-base font-bold text-[#765b24]">
@@ -174,8 +419,32 @@ export default function AdminQuoteRequestsPage() {
             )}
           </h1>
           <p className="mt-2 text-sm text-[#718071]">
-            Customers requesting pricing on quote-only products.
+            {total > 0 ? `${total.toLocaleString()} total request${total !== 1 ? "s" : ""}` : "Customers requesting pricing on quote-only products."}
           </p>
+        </div>
+
+        {/* Filters */}
+        <div className="flex flex-wrap items-center gap-3">
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => handleSearch(e.target.value)}
+            placeholder="Search customer, product, SKU…"
+            className="rounded-xl border border-[#dfe4dc] bg-white px-4 py-2.5 text-sm outline-none focus:border-[#173f35] w-72"
+          />
+          <label className="text-sm font-semibold">
+            Status
+            <select
+              value={statusFilter}
+              onChange={(e) => handleStatusFilter(e.target.value as QuoteStatus | "ALL")}
+              className="ml-2 rounded-xl border border-[#dfe4dc] bg-white px-3 py-2.5 text-sm font-normal"
+            >
+              <option value="ALL">All statuses</option>
+              <option value="PENDING">Pending</option>
+              <option value="REPLIED">Replied</option>
+              <option value="CLOSED">Closed</option>
+            </select>
+          </label>
         </div>
       </div>
 
@@ -185,206 +454,59 @@ export default function AdminQuoteRequestsPage() {
         </p>
       )}
 
-      {loading ? (
-        <div className="mt-6 space-y-3">
-          {[1, 2, 3].map((n) => (
-            <div key={n} className="h-24 animate-pulse rounded-2xl bg-[#edf1e9]" />
-          ))}
+      {/* Table */}
+      <div className="mt-6 rounded-2xl border border-[#dfe4dc] bg-white">
+        <DataTable
+          columns={columns}
+          data={quotes}
+          searchPlaceholder="Filter visible rows…"
+          pageSize={PAGE_SIZE}
+          emptyMessage={loading ? "Loading…" : "No quote requests match this filter."}
+        />
+      </div>
+
+      {/* Server-side pagination */}
+      {total > PAGE_SIZE && (
+        <div className="mt-4 flex items-center justify-between gap-4 text-sm text-[#718071]">
+          <span>
+            Page {currentPage} of {totalPages} · {total.toLocaleString()} total
+          </span>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={skip === 0 || loading}
+              onClick={() => setSkip((s) => Math.max(0, s - PAGE_SIZE))}
+              className="inline-flex items-center gap-1 rounded-xl border border-[#dfe4dc] px-3 py-2 font-semibold disabled:opacity-40 hover:border-[#173f35]"
+            >
+              <ChevronLeft size={15} /> Previous
+            </button>
+            <button
+              type="button"
+              disabled={skip + PAGE_SIZE >= total || loading}
+              onClick={() => setSkip((s) => s + PAGE_SIZE)}
+              className="inline-flex items-center gap-1 rounded-xl border border-[#dfe4dc] px-3 py-2 font-semibold disabled:opacity-40 hover:border-[#173f35]"
+            >
+              Next <ChevronRight size={15} />
+            </button>
+          </div>
         </div>
-      ) : quotes.length === 0 ? (
-        <p className="mt-6 rounded-2xl border border-dashed border-[#ccd4c8] p-8 text-center text-sm text-[#718071]">
-          No quote requests yet.
-        </p>
-      ) : (
-        <div className="mt-6 space-y-3">
-          {quotes.map((q) => {
-            const isExpanded = expandedId === q.id;
-            const isBusy = busyId === q.id;
-            const noteVal = noteValues[q.id] ?? (q.adminNote ?? "");
+      )}
 
-            return (
-              <article
-                key={q.id}
-                className="overflow-hidden rounded-2xl border border-[#dfe4dc] bg-white"
-              >
-                {/* ── Summary row ── */}
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => setExpandedId(isExpanded ? null : q.id)}
-                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setExpandedId(isExpanded ? null : q.id); } }}
-                  className="flex cursor-pointer flex-wrap items-center gap-4 px-5 py-4 hover:bg-[#fafbf8]"
-                >
-                  <ChevronDown
-                    size={16}
-                    className={`shrink-0 text-[#9aaa9a] transition-transform ${isExpanded ? "rotate-180" : ""}`}
-                    aria-hidden="true"
-                  />
-
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-bold text-[#172117]">
-                      {q.product?.name ?? "Unknown product"}
-                    </p>
-                    <p className="mt-0.5 text-xs text-[#718071]">
-                      {q.customerName} · {q.customerEmail}
-                      {q.customerPhone ? ` · ${q.customerPhone}` : ""}
-                    </p>
-                  </div>
-
-                  <span className="shrink-0 rounded-full bg-[#edf1e9] px-2.5 py-1 text-xs font-bold text-[#315a43]">
-                    Qty {q.quantity}
-                  </span>
-
-                  <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${STATUS_STYLES[q.status] ?? STATUS_STYLES.PENDING}`}>
-                    {statusLabel(q.status)}
-                  </span>
-
-                  <p className="shrink-0 text-xs text-[#718071]">
-                    {new Date(q.createdAt).toLocaleDateString("en-KE", {
-                      day: "numeric", month: "short", year: "numeric",
-                    })}
-                  </p>
-                </div>
-
-                {/* ── Expanded detail ── */}
-                {isExpanded && (
-                  <div className="border-t border-[#f0f3ee] px-5 pb-5 pt-4">
-                    <div className="grid gap-5 sm:grid-cols-2">
-
-                      {/* Customer details */}
-                      <div>
-                        <h3 className="text-xs font-bold uppercase tracking-[.1em] text-[#718071]">Customer</h3>
-                        <dl className="mt-3 space-y-1.5 text-sm">
-                          <div className="flex gap-2">
-                            <dt className="w-14 shrink-0 text-[#9aaa9a]">Name</dt>
-                            <dd className="font-semibold">{q.customerName}</dd>
-                          </div>
-                          <div className="flex gap-2">
-                            <dt className="w-14 shrink-0 text-[#9aaa9a]">Email</dt>
-                            <dd>
-                              <a
-                                href={`mailto:${q.customerEmail}?subject=Re: Quote for ${q.product?.name ?? "your enquiry"}`}
-                                className="font-semibold text-[#173f35] underline underline-offset-2"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                {q.customerEmail}
-                              </a>
-                            </dd>
-                          </div>
-                          {q.customerPhone && (
-                            <div className="flex gap-2">
-                              <dt className="w-14 shrink-0 text-[#9aaa9a]">Phone</dt>
-                              <dd>{q.customerPhone}</dd>
-                            </div>
-                          )}
-                          <div className="flex gap-2">
-                            <dt className="w-14 shrink-0 text-[#9aaa9a]">Qty</dt>
-                            <dd className="font-bold">{q.quantity}</dd>
-                          </div>
-                        </dl>
-
-                        {q.message && (
-                          <div className="mt-4">
-                            <p className="text-xs font-bold uppercase tracking-[.1em] text-[#718071]">Message</p>
-                            <p className="mt-2 whitespace-pre-line rounded-xl bg-[#f7f8f4] p-3 text-sm text-[#536154]">
-                              {q.message}
-                            </p>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Actions */}
-                      <div className="space-y-4">
-                        <div>
-                          <p className="text-xs font-bold uppercase tracking-[.1em] text-[#718071]">Status</p>
-                          <div className="mt-2 flex flex-wrap gap-2">
-                            {(["PENDING", "REPLIED", "CLOSED"] as QuoteStatus[]).map((s) => (
-                              <button
-                                key={s}
-                                type="button"
-                                disabled={isBusy || q.status === s}
-                                onClick={(e) => { e.stopPropagation(); void updateStatus(q.id, s); }}
-                                className={[
-                                  "rounded-full border px-3 py-1.5 text-xs font-bold transition disabled:cursor-default",
-                                  q.status === s
-                                    ? `${STATUS_STYLES[s]} border-transparent`
-                                    : "border-[#dfe4dc] text-[#536154] hover:border-[#173f35] disabled:opacity-50",
-                                ].join(" ")}
-                              >
-                                {statusLabel(s)}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div>
-                          <label
-                            className="text-xs font-bold uppercase tracking-[.1em] text-[#718071]"
-                            htmlFor={`note-${q.id}`}
-                          >
-                            Internal note
-                          </label>
-                          <textarea
-                            id={`note-${q.id}`}
-                            rows={3}
-                            value={noteVal}
-                            onChange={(e) => {
-                              noteRefs.current[q.id] = e.target.value;
-                              setNoteValues((prev) => ({ ...prev, [q.id]: e.target.value }));
-                            }}
-                            onClick={(e) => e.stopPropagation()}
-                            placeholder="Add an internal note…"
-                            className="mt-2 w-full resize-y rounded-xl border border-[#dfe4dc] px-3 py-2 text-sm outline-none focus:border-[#173f35]"
-                          />
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={(e) => { e.stopPropagation(); void saveNote(q.id); }}
-                            className="mt-2 rounded-full border border-[#173f35] px-3 py-1.5 text-xs font-bold text-[#173f35] transition hover:bg-[#f4f8f3] disabled:opacity-60"
-                          >
-                            {isBusy ? "Saving…" : "Save note"}
-                          </button>
-                        </div>
-
-                        <div className="flex flex-wrap gap-2 border-t border-[#f0f3ee] pt-4">
-                          <a
-                            href={`mailto:${q.customerEmail}?subject=Re: Quote for ${q.product?.name ?? "your enquiry"}`}
-                            onClick={(e) => e.stopPropagation()}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-[#173f35] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#245b4d]"
-                          >
-                            <Mail size={13} aria-hidden="true" />
-                            Reply by email
-                          </a>
-                          {q.product && (
-                            <a
-                              href={`/products/${encodeURIComponent(q.product.slug)}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                              className="inline-flex items-center gap-1.5 rounded-full border border-[#dfe4dc] px-3 py-2 text-xs font-bold text-[#536154] transition hover:border-[#173f35] hover:text-[#173f35]"
-                            >
-                              <MessageSquare size={13} aria-hidden="true" />
-                              View product
-                            </a>
-                          )}
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={(e) => { e.stopPropagation(); void deleteQuote(q.id); }}
-                            className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-red-200 px-3 py-2 text-xs font-bold text-red-600 transition hover:bg-red-50 disabled:opacity-60"
-                          >
-                            <Trash2 size={13} aria-hidden="true" />
-                            Delete
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </article>
-            );
-          })}
-        </div>
+      {/* Detail drawer */}
+      {selected && (
+        <QuoteDrawer
+          quote={selected}
+          onClose={() => setSelected(null)}
+          onUpdated={(updated) => {
+            setQuotes((prev) => prev.map((q) => q.id === updated.id ? updated : q));
+            setSelected(updated);
+          }}
+          onDeleted={(id) => {
+            setQuotes((prev) => prev.filter((q) => q.id !== id));
+            setTotal((t) => t - 1);
+            setSelected(null);
+          }}
+        />
       )}
     </div>
   );
