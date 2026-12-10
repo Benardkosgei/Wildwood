@@ -388,7 +388,11 @@ export class PaymentProvidersService {
 
   verifyMpesaCallbackSecret(secretFromRequest: string | undefined): boolean {
     const configured = process.env.MPESA_CALLBACK_SECRET?.trim();
-    if (!configured) return true;
+    const isSandbox = process.env.MPESA_ENV?.trim().toLowerCase() !== 'production';
+
+    // In sandbox, Daraja strips query params from the CallbackURL so the secret
+    // is never delivered. Skip the check in sandbox to allow callbacks through.
+    if (!configured || isSandbox) return true;
     if (!secretFromRequest) return false;
     const expected = Buffer.from(configured, 'utf8');
     const actual = Buffer.from(secretFromRequest, 'utf8');
@@ -398,7 +402,13 @@ export class PaymentProvidersService {
   private buildMpesaCallbackUrl(): string {
     const base = process.env.MPESA_CALLBACK_URL!.trim();
     const secret = process.env.MPESA_CALLBACK_SECRET?.trim();
-    if (!secret) return base;
+    const isSandbox = process.env.MPESA_ENV?.trim().toLowerCase() !== 'production';
+
+    // Sandbox Daraja strips query parameters from the CallbackURL before delivering
+    // the callback — appending ?secret= in sandbox means it never arrives and the
+    // webhook secret check rejects every callback. Only append in production.
+    if (!secret || isSandbox) return base;
+
     const url = new URL(base);
     url.searchParams.set('secret', secret);
     return url.toString();
