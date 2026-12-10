@@ -10,8 +10,11 @@ RUN npm ci --ignore-scripts
 # Copy source and config
 COPY . .
 
-# Generate Prisma client then build
-RUN npx prisma generate
+# Generate Prisma client — pass a dummy DATABASE_URL since generate only
+# reads the schema file and does not connect to a database
+RUN DATABASE_URL="postgresql://placeholder:placeholder@localhost:5432/placeholder" \
+    npx prisma generate
+
 RUN npm run build
 
 # ── Production stage ──────────────────────────────────────────────────────────
