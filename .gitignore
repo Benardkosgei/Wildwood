@@ -1,6 +1,7 @@
 # Local secrets and environment files
 .env*
 !.env.example
+!**/.env.example
 
 # Dependencies and generated output
 **/node_modules/
