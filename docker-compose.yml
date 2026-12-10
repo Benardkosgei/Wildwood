@@ -39,12 +39,14 @@ services:
       context: ./ecommerce-api
       dockerfile: Dockerfile
     restart: unless-stopped
+    # Load secrets from the api .env file; environment block overrides DB/Redis
+    # to use Docker service hostnames (takes precedence over env_file).
     env_file: ./ecommerce-api/.env
     environment:
       NODE_ENV: production
+      PORT: "4000"
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/wildwood
       REDIS_URL: redis://redis:6379
-      PORT: 4000
     ports:
       - "4000:4000"
     volumes:
@@ -56,9 +58,10 @@ services:
         condition: service_healthy
     networks:
       - wildwood
-    # Apply schema to the database then start
+    # Re-export DATABASE_URL so prisma.config.ts (which uses dotenv) picks it up,
+    # push the schema, then start the server.
     command: >
-      sh -c "npx prisma db push --accept-data-loss && node --enable-source-maps dist/main"
+      sh -c "export DATABASE_URL=$${DATABASE_URL} && npx prisma db push --accept-data-loss && node --enable-source-maps dist/main"
 
   # ── Web (Next.js) ────────────────────────────────────────────────────────────
   web:
@@ -66,13 +69,19 @@ services:
       context: ./ecommerce-web
       dockerfile: Dockerfile
       args:
+        # Baked into the client bundle at build time — must be the public-facing API URL
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
     restart: unless-stopped
-    env_file: ./ecommerce-web/.env.local
     environment:
       NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+      # Server-side URL — uses Docker service name, never reaches the browser
       API_URL: http://api:4000
-      PORT: 3000
+      # Public URL for client-side fetches and media resolution
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+      # Session cookie encryption key
+      AUTH_SESSION_SECRET: ${AUTH_SESSION_SECRET:-change-this-secret-in-production}
     ports:
       - "3000:3000"
     depends_on:
