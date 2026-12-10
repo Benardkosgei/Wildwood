@@ -270,27 +270,29 @@ export default function AdminQuoteRequestsPage() {
   const [selected, setSelected]   = useState<QuoteRequest | null>(null);
   const [statusFilter, setStatusFilter] = useState<QuoteStatus | "ALL">("ALL");
   const [skip, setSkip]           = useState(0);
-
-  // DataTable has its own search input but we drive server-side search separately
   const [search, setSearch]       = useState("");
-  const searchRef                 = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // committed search is what was last sent to the server
+  const [committedSearch, setCommittedSearch] = useState("");
+  const searchRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(async (q: string, status: QuoteStatus | "ALL", offset: number) => {
     setLoading(true);
     setNotice("");
     try {
-      const params = new URLSearchParams({
-        take: String(PAGE_SIZE),
-        skip: String(offset),
-      });
+      const params = new URLSearchParams({ take: String(PAGE_SIZE), skip: String(offset) });
       if (q.trim()) params.set("q", q.trim());
       if (status !== "ALL") params.set("status", status);
-
       const res = await adminFetch(`${API_V1}/quote-requests?${params.toString()}`);
       if (!res.ok) throw new Error("Could not load quote requests.");
-      const data = (await res.json()) as ApiResponse;
-      setQuotes(data.items);
-      setTotal(data.total);
+      const data = (await res.json()) as ApiResponse | QuoteRequest[];
+      // Handle both old array format (pre-deploy) and new paginated object format
+      if (Array.isArray(data)) {
+        setQuotes(data);
+        setTotal(data.length);
+      } else {
+        setQuotes(data.items ?? []);
+        setTotal(data.total ?? 0);
+      }
     } catch (e) {
       setNotice(e instanceof Error ? e.message : "Could not load quote requests.");
     } finally {
@@ -298,15 +300,17 @@ export default function AdminQuoteRequestsPage() {
     }
   }, []);
 
-  // Initial load and when filters change
-  useEffect(() => { void load(search, statusFilter, skip); }, [load, statusFilter, skip]);
+  // Reload when committed search, status filter, or page changes
+  useEffect(() => { void load(committedSearch, statusFilter, skip); }, [load, committedSearch, statusFilter, skip]);
 
-  // Debounced search
+  // Debounce the search input — commit after 350 ms of inactivity
   function handleSearch(value: string) {
     setSearch(value);
-    setSkip(0);
     if (searchRef.current) clearTimeout(searchRef.current);
-    searchRef.current = setTimeout(() => void load(value, statusFilter, 0), 350);
+    searchRef.current = setTimeout(() => {
+      setCommittedSearch(value);
+      setSkip(0);
+    }, 350);
   }
 
   function handleStatusFilter(value: QuoteStatus | "ALL") {
@@ -316,8 +320,9 @@ export default function AdminQuoteRequestsPage() {
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const currentPage = Math.floor(skip / PAGE_SIZE) + 1;
-
-  const pending = quotes.filter((q) => q.status === "PENDING").length;
+  // pending count is accurate only for the current page — show it only when no filters are active
+  const showPendingBadge = statusFilter === "ALL" && !committedSearch.trim();
+  const pendingOnPage = quotes.filter((q) => q.status === "PENDING").length;
 
   const columns: ColumnDef<QuoteRequest>[] = useMemo(() => [
     {
@@ -412,9 +417,14 @@ export default function AdminQuoteRequestsPage() {
         <div>
           <h1 className="text-3xl font-bold">
             Quote requests
-            {pending > 0 && (
+            {showPendingBadge && pendingOnPage > 0 && (
               <span className="ml-3 inline-block rounded-full bg-[#fff9eb] px-3 py-1 text-base font-bold text-[#765b24]">
-                {pending} pending
+                {pendingOnPage} pending this page
+              </span>
+            )}
+            {statusFilter === "PENDING" && total > 0 && (
+              <span className="ml-3 inline-block rounded-full bg-[#fff9eb] px-3 py-1 text-base font-bold text-[#765b24]">
+                {total.toLocaleString()} pending
               </span>
             )}
           </h1>
@@ -455,13 +465,14 @@ export default function AdminQuoteRequestsPage() {
       )}
 
       {/* Table */}
-      <div className="mt-6 rounded-2xl border border-[#dfe4dc] bg-white">
+      <div className={`mt-6 rounded-2xl border border-[#dfe4dc] bg-white transition-opacity ${loading ? "opacity-60" : ""}`}>
         <DataTable
           columns={columns}
           data={quotes}
-          searchPlaceholder="Filter visible rows…"
           pageSize={PAGE_SIZE}
           emptyMessage={loading ? "Loading…" : "No quote requests match this filter."}
+          hideSearch
+          hidePagination
         />
       </div>
 

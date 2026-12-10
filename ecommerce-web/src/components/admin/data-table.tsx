@@ -19,6 +19,8 @@ type DataTableProps<TData> = {
   searchPlaceholder?: string;
   pageSize?: number;
   emptyMessage?: string;
+  hideSearch?: boolean;
+  hidePagination?: boolean;
 };
 
 export function DataTable<TData>({
@@ -27,6 +29,8 @@ export function DataTable<TData>({
   searchPlaceholder = "Search",
   pageSize = 10,
   emptyMessage = "No records found.",
+  hideSearch = false,
+  hidePagination = false,
 }: DataTableProps<TData>) {
   const [sorting, setSorting] = useState<SortingState>([]);
   const [globalFilter, setGlobalFilter] = useState("");
@@ -46,15 +50,17 @@ export function DataTable<TData>({
 
   return (
     <div>
-      <div className="flex items-center gap-2 border-b border-[#edf0ea] px-5 py-4">
-        <Search size={17} className="text-[#718071]" />
-        <input
-          value={globalFilter}
-          onChange={(event) => setGlobalFilter(event.target.value)}
-          placeholder={searchPlaceholder}
-          className="flex-1 bg-transparent text-sm outline-none"
-        />
-      </div>
+      {!hideSearch && (
+        <div className="flex items-center gap-2 border-b border-[#edf0ea] px-5 py-4">
+          <Search size={17} className="text-[#718071]" />
+          <input
+            value={globalFilter}
+            onChange={(event) => setGlobalFilter(event.target.value)}
+            placeholder={searchPlaceholder}
+            className="flex-1 bg-transparent text-sm outline-none"
+          />
+        </div>
+      )}
       <div className="overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="bg-[#fafbf8] text-xs uppercase tracking-[.08em] text-[#718071]">
@@ -101,34 +107,36 @@ export function DataTable<TData>({
           </tbody>
         </table>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#edf0ea] px-5 py-4 text-sm">
-        <p className="text-[#718071]">
-          Showing {table.getRowModel().rows.length} of {table.getFilteredRowModel().rows.length} records
-        </p>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => table.previousPage()}
-            disabled={!table.getCanPreviousPage()}
-            className="grid h-9 w-9 place-items-center rounded-lg border border-[#dfe4dc] disabled:opacity-40"
-            aria-label="Previous page"
-          >
-            <ChevronLeft size={16} />
-          </button>
-          <span className="px-2 text-xs font-bold text-[#718071]">
-            Page {table.getState().pagination.pageIndex + 1} of {Math.max(table.getPageCount(), 1)}
-          </span>
-          <button
-            type="button"
-            onClick={() => table.nextPage()}
-            disabled={!table.getCanNextPage()}
-            className="grid h-9 w-9 place-items-center rounded-lg border border-[#dfe4dc] disabled:opacity-40"
-            aria-label="Next page"
-          >
-            <ChevronRight size={16} />
-          </button>
+      {!hidePagination && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#edf0ea] px-5 py-4 text-sm">
+          <p className="text-[#718071]">
+            Showing {table.getRowModel().rows.length} of {table.getFilteredRowModel().rows.length} records
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => table.previousPage()}
+              disabled={!table.getCanPreviousPage()}
+              className="grid h-9 w-9 place-items-center rounded-lg border border-[#dfe4dc] disabled:opacity-40"
+              aria-label="Previous page"
+            >
+              <ChevronLeft size={16} />
+            </button>
+            <span className="px-2 text-xs font-bold text-[#718071]">
+              Page {table.getState().pagination.pageIndex + 1} of {Math.max(table.getPageCount(), 1)}
+            </span>
+            <button
+              type="button"
+              onClick={() => table.nextPage()}
+              disabled={!table.getCanNextPage()}
+              className="grid h-9 w-9 place-items-center rounded-lg border border-[#dfe4dc] disabled:opacity-40"
+              aria-label="Next page"
+            >
+              <ChevronRight size={16} />
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
